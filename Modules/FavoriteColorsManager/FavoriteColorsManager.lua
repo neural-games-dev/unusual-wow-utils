@@ -119,9 +119,184 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    --## ======================================================================
    local Window = FCM.Window
 
+   --## ======================================================================
+   --## COLOR PICKER
+   --## ======================================================================
+   -- Docked mode: the game's color picker was opened by someone else (another addon or a game setting);
+   -- the manager sits beside it & never opens a picker of its own. Standalone mode: opened with /fcm;
+   -- clicking a swatch (or Add) opens the picker for the manager itself.
+   local DOCK_GAP = 4
+   local openingOwn = false -- true only while the manager is calling SetupColorPickerAndShow
+   local pickerOwner = nil -- "self" | "other" | nil while the picker is hidden
+   local openedWithPicker = false -- the manager opened by itself with another addon's picker
+   local ownAction = nil -- what the manager's own picker is doing: { kind = "add" | "recolor", ... }
+
+   local function ShowNewFavorite(fav)
+      if Window.IsShown() then
+         Window.ShowFavorite(fav.id)
+         Window.StartEdit(fav.id, "name")
+      end
+   end
+
+   local function AddFavorite(hex)
+      local fav, err = Store.AddFavorite(FCM.GetProfile(), hex)
+      if fav then
+         ShowNewFavorite(fav)
+      elseif err == "full" then
+         FCM.Print("You have " .. Store.MAX_FAVORITES .. " favorites, the most you can keep. Delete one to add another.")
+      end
+   end
+
+   local function SetFavoriteHex(favId, hex)
+      Store.UpdateFavorite(FCM.GetProfile(), favId, { hex = hex })
+      Window.Refresh()
+   end
+
+   local function GetPickerHex()
+      return Store.HexFromRGB(ColorPickerFrame:GetColorRGB())
+   end
+
+   -- a recolor that never got its Okay or Cancel (another addon took over the picker) is undone
+   local function DropOwnAction()
+      if ownAction and ownAction.kind == "recolor" then
+         SetFavoriteHex(ownAction.favId, ownAction.originalHex)
+      end
+      ownAction = nil
+   end
+
+   local function Overlaps(a, b)
+      local aLeft, aRight, aTop, aBottom = a:GetLeft(), a:GetRight(), a:GetTop(), a:GetBottom()
+      local bLeft, bRight, bTop, bBottom = b:GetLeft(), b:GetRight(), b:GetTop(), b:GetBottom()
+      if not (aLeft and bLeft) then
+         return false
+      end
+      return aLeft < bRight and aRight > bLeft and aBottom < bTop and aTop > bBottom
+   end
+
+   local function OnOtherPicker()
+      DropOwnAction()
+
+      if Window.IsShown() then
+         openedWithPicker = false -- it was already open, so it stays open when the picker closes
+         Window.Open("docked", ColorPickerFrame)
+      elseif FCM.GetProfile().openWithPicker then
+         openedWithPicker = true
+         Window.Open("docked", ColorPickerFrame)
+      end
+   end
+
+   -- the picker is never moved (other addons expect it where it is), so the manager steps aside instead
+   local function OnOwnPicker()
+      local frame = Window.GetFrame()
+      if frame and frame:IsShown() and Overlaps(frame, ColorPickerFrame) then
+         frame:ClearAllPoints()
+         frame:SetPoint("TOPLEFT", ColorPickerFrame, "TOPRIGHT", DOCK_GAP, 0)
+      end
+   end
+
+   -- re-decided on every show & every Setup call, since another addon can call Setup while the picker is
+   -- already shown (no new OnShow)
+   local function SetPickerOwner(owner)
+      if owner == pickerOwner then
+         return
+      end
+
+      pickerOwner = owner
+      if owner == "other" then
+         OnOtherPicker()
+      else
+         OnOwnPicker()
+      end
+   end
+
+   local function OnPickerHidden()
+      if pickerOwner == "other" then
+         if openedWithPicker then
+            Window.Close()
+         elseif Window.IsShown() then
+            Window.SetMode("standalone") -- stays where it is
+         end
+         openedWithPicker = false
+      elseif pickerOwner == "self" and ownAction then
+         -- the picker has no "Okay" callback: a hide without Cancel is an Okay
+         if ownAction.kind == "add" and not ownAction.cancelled then
+            AddFavorite(ownAction.hex)
+         end
+         ownAction = nil
+      end
+
+      pickerOwner = nil
+   end
+
+   local function CurrentOwner()
+      return openingOwn and "self" or "other"
+   end
+
+   hooksecurefunc(ColorPickerFrame, "SetupColorPickerAndShow", function()
+      SetPickerOwner(CurrentOwner())
+   end)
+   -- also catches callers that show the picker without Setup
+   ColorPickerFrame:HookScript("OnShow", function()
+      SetPickerOwner(CurrentOwner())
+   end)
+   ColorPickerFrame:HookScript("OnHide", OnPickerHidden)
+
+   local function OpenOwnPicker(hex, action)
+      local r, g, b = Store.RGBFromHex(hex)
+      ownAction = action
+
+      openingOwn = true
+      ColorPickerFrame:SetupColorPickerAndShow({
+         r = r,
+         g = g,
+         b = b,
+         hasOpacity = false,
+         swatchFunc = function()
+            if ownAction ~= action then
+               return
+            end
+            if action.kind == "recolor" then
+               SetFavoriteHex(action.favId, GetPickerHex())
+            else
+               action.hex = GetPickerHex()
+            end
+         end,
+         cancelFunc = function()
+            if ownAction ~= action then
+               return
+            end
+            if action.kind == "recolor" then
+               SetFavoriteHex(action.favId, action.originalHex)
+            end
+            action.cancelled = true
+         end,
+      })
+      openingOwn = false
+   end
+
+   -- recolors live while the color is picked; Cancel puts the old color back
+   Window.onSwatchClick = function(fav)
+      if Window.GetMode() ~= "standalone" then
+         return -- never a second picker on top of another addon's
+      end
+      OpenOwnPicker(fav.hex, { kind = "recolor", favId = fav.id, originalHex = fav.hex })
+   end
+
+   -- "Add" (standalone) picks a new color; "Save Current" (docked) saves the color the picker is showing
+   Window.onPrimaryClick = function()
+      if Window.GetMode() == "docked" then
+         AddFavorite(GetPickerHex())
+      else
+         OpenOwnPicker("FFFFFF", { kind = "add", hex = "FFFFFF" })
+      end
+   end
+
    FCM.ToggleManager = function()
       if Window.IsShown() then
          Window.Close()
+      elseif pickerOwner == "other" then
+         openedWithPicker = false -- opened by the player, so it outlives the picker
+         Window.Open("docked", ColorPickerFrame)
       else
          Window.Open("standalone")
       end
