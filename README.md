@@ -66,6 +66,18 @@ Use `/cbg move` to toggle 'Move' mode, which keeps the bar visible so you can dr
 >
 > If you have a link to the original (e.g. an old GitHub or CurseForge page), please post a message & share it, and I'll properly link to it here.
 
+### Favorite Colors Manager
+
+Keeps up to 100 favorite colors, each with a name, an optional one-line description and an optional folder, right beside the game's color picker. Whenever another addon (or a game setting) opens the color picker, the manager opens docked to its right. Click a favorite's **Copy** button to select its hex code, press Ctrl+C (addons can't reach your clipboard themselves), and paste it into the picker's hex box. **Save Current** saves the color the picker is showing as a new favorite. Don't want it popping up? Turn off **Open with the color picker** in its options (`/fcm options`, or the cog in `/uwu`).
+
+Type `/fcm` to open the manager on its own. There, clicking a favorite's color square opens the color picker to change it (Cancel puts the old color back), and **Add** picks a brand-new one. Click a name or description to edit it in place (Enter saves, Escape cancels), or right-click a favorite to rename it, edit its description, move it to a folder or delete it.
+
+- The search box finds favorites by name, description or hex code.
+- The sidebar filters by folder: All, Unfiled, or one of your own. Click **+ New folder** to make one, and right-click a folder to rename or delete it (deleting a folder moves its colors to Unfiled). New favorites start out Unfiled.
+- Every profile starts with a **Classes** folder holding each class's color. They're ordinary favorites, so keep, change or delete them as you like; resetting the profile brings the folder back.
+- Drag the window by its title bar and resize it from its bottom-right corner. Neither is remembered: it always reopens docked to the picker (or centered, with `/fcm`) at its default size.
+- Favorites are shared by all your characters through the "Default" profile. Use the options window's Profiles tab to make other sets and switch, copy or reset them.
+
 ### Mobile Banking Timer
 
 A countdown of how long your Mobile Banking guild chest has left. It appears as soon as the cast finishes, counts down the chest's 5 minutes, and hides the moment time runs out. A `/reload` or relog doesn't lose it. It's styled like SexyMap's clock, coords and zone text, and the options can change its font, size, outline and colors. Options: `/mbt`
