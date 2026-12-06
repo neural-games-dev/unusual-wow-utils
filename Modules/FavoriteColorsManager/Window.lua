@@ -589,6 +589,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end, frame)
 
       frame:SetScript("OnHide", function()
+         -- the whole UI was hidden (Alt+Z, a cinematic), not the manager: it comes back as it was
+         if frame:IsShown() then
+            return
+         end
+
          FinishEdit(true)
          mode = nil
          if Window.onClose then

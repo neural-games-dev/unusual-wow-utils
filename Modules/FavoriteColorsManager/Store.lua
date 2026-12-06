@@ -355,9 +355,10 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
       local folder = Store.AddFolder(p, Store.CLASSES_FOLDER_NAME)
          or Store.AddFolder(p, Store.CLASSES_FOLDER_NAME .. " (" .. p.nextId .. ")")
+      local folderId = folder and folder.id -- both names taken (hand-edited data): the colors go Unfiled
 
       for _, class in ipairs(classes) do
-         if not Store.AddFavorite(p, class.hex, class.name, Store.CLASS_DESC, folder.id) then
+         if not Store.AddFavorite(p, class.hex, class.name, Store.CLASS_DESC, folderId) then
             break
          end
       end

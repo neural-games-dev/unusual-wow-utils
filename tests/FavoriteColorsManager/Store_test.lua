@@ -40,6 +40,14 @@ function T.test_seed_once_and_after_reset()
    assert(#reset.favorites == 2)
 end
 
+function T.test_seed_survives_taken_folder_names()
+   local p = fresh()
+   Store.AddFolder(p, "Classes")
+   Store.AddFolder(p, "Classes (" .. (p.nextId + 1) .. ")") -- the fallback name Seed will try
+   Store.Seed(p, CLASSES) -- must not error
+   assert(#p.favorites == 2 and p.seeded == true)
+end
+
 function T.test_seed_respects_cap()
    local p = fresh()
    for i = 1, 99 do

@@ -130,6 +130,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local pickerOwner = nil -- "self" | "other" | nil while the picker is hidden
    local openedWithPicker = false -- the manager opened by itself with another addon's picker
    local ownAction = nil -- what the manager's own picker is doing: { kind = "add" | "recolor", ... }
+   local okayButton = ColorPickerFrame.Footer and ColorPickerFrame.Footer.OkayButton
 
    local function ShowNewFavorite(fav)
       if Window.IsShown() then
@@ -210,6 +211,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    end
 
    local function OnPickerHidden()
+      -- the whole UI was hidden (Alt+Z, a cinematic), not the picker: it comes back as it was
+      if ColorPickerFrame:IsShown() then
+         return
+      end
+
       if pickerOwner == "other" then
          if openedWithPicker then
             Window.Close()
@@ -218,11 +224,18 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          end
          openedWithPicker = false
       elseif pickerOwner == "self" and ownAction then
-         -- the picker has no "Okay" callback: a hide without Cancel is an Okay
-         if ownAction.kind == "add" and not ownAction.cancelled then
+         -- Only Okay keeps the color. Anything else that hides the picker (Cancel, Escape, or an Ace
+         -- color option hiding it before setting it up for itself) counts as Cancel. Without an Okay
+         -- button to watch (an older picker), a hide without Cancel is an Okay.
+         local confirmed = ownAction.confirmed or (not okayButton and not ownAction.cancelled)
+         if confirmed and ownAction.kind == "add" then
             AddFavorite(ownAction.hex)
+            ownAction = nil
+         elseif confirmed then
+            ownAction = nil
+         else
+            DropOwnAction()
          end
-         ownAction = nil
       end
 
       pickerOwner = nil
@@ -235,11 +248,23 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    hooksecurefunc(ColorPickerFrame, "SetupColorPickerAndShow", function()
       SetPickerOwner(CurrentOwner())
    end)
-   -- also catches callers that show the picker without Setup
+   -- also catches callers that show the picker without Setup. An owner that's already set means the
+   -- whole UI is coming back (Alt+Z) with the same picker; a re-Setup is caught by the hook above.
    ColorPickerFrame:HookScript("OnShow", function()
-      SetPickerOwner(CurrentOwner())
+      if not pickerOwner then
+         SetPickerOwner(CurrentOwner())
+      end
    end)
    ColorPickerFrame:HookScript("OnHide", OnPickerHidden)
+
+   -- PreClick runs before the button hides the picker (and so before OnPickerHidden)
+   if okayButton then
+      okayButton:HookScript("PreClick", function()
+         if pickerOwner == "self" and ownAction then
+            ownAction.confirmed = true
+         end
+      end)
+   end
 
    local function OpenOwnPicker(hex, action)
       local r, g, b = Store.RGBFromHex(hex)
