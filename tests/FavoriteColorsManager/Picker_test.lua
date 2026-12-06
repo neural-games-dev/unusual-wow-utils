@@ -64,16 +64,36 @@ local function Setup()
    function Picker:IsShown()
       return self.shown
    end
+   -- like the real one, it listens for clicks outside itself only while shown (its own OnShow/OnHide run
+   -- before hooked scripts)
+   Picker.events = {}
+   function Picker:RegisterEvent(event)
+      self.events[event] = true
+   end
+   function Picker:UnregisterEvent(event)
+      self.events[event] = nil
+   end
    function Picker:Show()
       if not self.shown then
          self.shown = true
+         self:RegisterEvent("GLOBAL_MOUSE_DOWN")
          self:Fire("OnShow")
       end
    end
    function Picker:Hide()
       if self.shown then
          self.shown = false
+         self:UnregisterEvent("GLOBAL_MOUSE_DOWN")
          self:Fire("OnHide")
+      end
+   end
+   -- a mouse-down anywhere outside the picker cancels & closes it
+   function Picker:ClickOutside()
+      if self.events.GLOBAL_MOUSE_DOWN and self.shown then
+         if self.info and self.info.cancelFunc then
+            self.info.cancelFunc({ r = self.info.r, g = self.info.g, b = self.info.b })
+         end
+         self:Hide()
       end
    end
    function Picker:SetupColorPickerAndShow(info)
@@ -119,6 +139,12 @@ local function Setup()
    end
    function Window.SetMode(mode)
       Window.mode = mode
+   end
+   function Window.Undock()
+      Window.undocked = true
+      if Window.shown then
+         Window.mode = "standalone"
+      end
    end
    function Window.GetFrame() end
    function Window.Refresh() end
@@ -202,6 +228,45 @@ function T.test_hiding_the_ui_keeps_a_docked_manager_open()
    Picker:Fire("OnHide")
    Picker:Fire("OnShow")
    assert(Window.IsShown() and Window.GetMode() == "docked")
+end
+
+function T.test_own_picker_stays_open_on_outside_clicks()
+   Setup()
+   FCM.ToggleManager()
+   Window.onPrimaryClick()
+   Picker:PickColor(0, 0, 0)
+   Picker:ClickOutside() -- e.g. on the manager, or the world
+   assert(Picker:IsShown(), "an outside click closed the manager's own picker")
+   Picker.Footer.OkayButton:Click()
+   assert(#Favorites() == 2)
+end
+
+function T.test_other_picker_still_closes_on_outside_clicks()
+   Setup()
+   FCM.ToggleManager()
+   Window.onPrimaryClick()
+   Picker.Footer.OkayButton:Click()
+   OpenAceColorOption() -- after the manager's own picker was used
+   Picker:ClickOutside()
+   assert(not Picker:IsShown())
+end
+
+function T.test_another_addon_taking_the_own_picker_restores_outside_clicks()
+   Setup()
+   FCM.ToggleManager()
+   Window.onPrimaryClick()
+   -- another addon re-sets up the picker while it's shown (no hide, no new OnShow)
+   Picker:SetupColorPickerAndShow({ r = 1, g = 0, b = 0, swatchFunc = function() end, cancelFunc = function() end })
+   Picker:ClickOutside()
+   assert(not Picker:IsShown())
+end
+
+function T.test_picker_closing_undocks_a_manager_the_player_opened()
+   Setup()
+   FCM.ToggleManager() -- opened by the player
+   OpenAceColorOption() -- docks it
+   Picker:ClickCancel()
+   assert(Window.IsShown() and Window.undocked and Window.GetMode() == "standalone")
 end
 
 local failed, names = 0, {}

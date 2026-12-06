@@ -19,6 +19,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local ROW_HEIGHT = 34
    local SIDEBAR_ROW_HEIGHT = 20
    local DOCK_GAP = 4 -- between the picker's right edge & the manager
+   local STANDALONE_STRATA = "DIALOG"
 
    local PRIMARY_LABELS = { standalone = "Add", docked = "Save Current" }
    local FULL_TOOLTIP = "You have " .. Store.MAX_FAVORITES
@@ -28,9 +29,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local sidebarBox, listBox
    local mode -- "standalone" | "docked" | nil while closed
    local selectedFilter = "all" -- "all", "unfiled" or a folder id
+   local dismissed = false -- closed by the manager itself (see Window.Close)
+   local hiddenAt -- GetTime() of its last hide, to tell an Alt+Z close from others
 
    -- defined in the EDITING section, used by the rows
-   local StartEdit, FinishEdit, ShowFavoriteMenu, ShowFolderMenu
+   local StartEdit, FinishEdit, ShowFavoriteMenu, ShowFolderMenu, ResumePickerClickAway
 
    -- set by FavoriteColorsManager.lua
    Window.onPrimaryClick = nil -- function()
@@ -337,6 +340,42 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end)
    end
 
+   -- The game's picker cancels & closes on any mouse-down outside its own frames. The docked manager is
+   -- one of them (see Window.Open), but our right-click menus & popups aren't, so clicking them would
+   -- close the picker (and the manager with it). While any of them is open, that's paused.
+   local pauseCount = 0
+   local clickAwayPaused = false
+
+   local function PausePickerClickAway()
+      pauseCount = pauseCount + 1
+      if pauseCount == 1 and frame:GetParent() == ColorPickerFrame and ColorPickerFrame:IsShown() then
+         ColorPickerFrame:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+         clickAwayPaused = true
+      end
+   end
+
+   function ResumePickerClickAway()
+      pauseCount = math.max(0, pauseCount - 1)
+      if pauseCount == 0 and clickAwayPaused then
+         clickAwayPaused = false
+         -- a hidden picker registers it again itself when it's next shown
+         if ColorPickerFrame:IsShown() then
+            ColorPickerFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
+         end
+      end
+   end
+
+   -- a context menu that pauses the click-away until it's closed (when the menu can say so)
+   local function OpenContextMenu(owner, generator)
+      MenuUtil.CreateContextMenu(owner, function(ownerRegion, root)
+         if root.AddMenuReleasedCallback then
+            PausePickerClickAway()
+            root:AddMenuReleasedCallback(ResumePickerClickAway)
+         end
+         generator(ownerRegion, root)
+      end)
+   end
+
    -- `data` is { folderId } to rename that folder, or {} to make a new one
    StaticPopupDialogs.UWU_FCM_FOLDER_NAME = {
       text = "%s",
@@ -364,6 +403,9 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       whileDead = true,
       hideOnEscape = true,
       preferredIndex = 3,
+      OnHide = function()
+         ResumePickerClickAway()
+      end,
    }
 
    -- `data` is { confirm = function() }
@@ -378,6 +420,9 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       whileDead = true,
       hideOnEscape = true,
       preferredIndex = 3,
+      OnHide = function()
+         ResumePickerClickAway()
+      end,
    }
 
    -- `folderId` nil makes a new folder
@@ -385,6 +430,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       local folder = folderId and Store.GetFolder(FCM.GetProfile(), folderId)
       local prompt = folder and ("Rename the " .. folder.name .. " folder:") or "Name the new folder:"
 
+      PausePickerClickAway()
       StaticPopup_Show("UWU_FCM_FOLDER_NAME", prompt, nil, {
          current = folder and folder.name,
          submit = function(text)
@@ -406,6 +452,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    end
 
    local function ConfirmDelete(question, deleteFunc)
+      PausePickerClickAway()
       StaticPopup_Show("UWU_FCM_CONFIRM_DELETE", question, nil, {
          confirm = function()
             deleteFunc(FCM.GetProfile())
@@ -427,7 +474,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          return MenuResponse.Close
       end
 
-      MenuUtil.CreateContextMenu(row, function(_, root)
+      OpenContextMenu(row, function(_, root)
          root:CreateTitle(fav.name)
          root:CreateButton("Rename", function()
             StartEdit(fav.id, "name")
@@ -457,7 +504,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          return
       end
 
-      MenuUtil.CreateContextMenu(sidebarRow, function(_, root)
+      OpenContextMenu(sidebarRow, function(_, root)
          root:CreateTitle(folder.name)
          root:CreateButton("Rename", function()
             ShowFolderNamePopup(folderId)
@@ -503,7 +550,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       frame = CreateFrame("Frame", "UWU_FavoriteColorsManagerFrame", UIParent, "BasicFrameTemplateWithInset")
       frame:Hide()
       frame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
-      frame:SetFrameStrata("DIALOG")
+      frame:SetFrameStrata(STANDALONE_STRATA)
       frame:SetToplevel(true)
       frame:SetClampedToScreen(true)
       frame:SetMovable(true)
@@ -512,6 +559,21 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       frame:SetDontSavePosition(true) -- moving & resizing only last until it's closed
       frame:EnableMouse(true)
       table.insert(UISpecialFrames, frame:GetName())
+
+      -- Alt+Z closes every Escape-closable window (this one included) just before hiding the UI. One the
+      -- player had open comes back with the UI, where it was, unless the manager closed itself.
+      local reopenWithUI = false
+      UIParent:HookScript("OnHide", function()
+         reopenWithUI = not frame:IsShown() and hiddenAt == GetTime() and not dismissed
+      end)
+      UIParent:HookScript("OnShow", function()
+         if reopenWithUI then
+            reopenWithUI = false
+            frame:Show()
+            Window.Undock() -- its picker was closed too
+            Window.Refresh()
+         end
+      end)
 
       if frame.TitleText then
          frame.TitleText:SetText("Favorite Colors")
@@ -589,11 +651,12 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end, frame)
 
       frame:SetScript("OnHide", function()
-         -- the whole UI was hidden (Alt+Z, a cinematic), not the manager: it comes back as it was
+         -- only its parent was hidden (the picker, or the whole UI), not the manager itself
          if frame:IsShown() then
             return
          end
 
+         hiddenAt = GetTime()
          FinishEdit(true)
          mode = nil
          if Window.onClose then
@@ -643,26 +706,65 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
+   -- Docked, the manager is a child of the picker (`anchor`): the picker counts clicks on it as clicks
+   -- on itself (instead of cancelling & closing), and it shares the picker's strata, which an Ace color
+   -- option raises above its own options window. On its own, it's a regular window of UIParent.
+   local function SetHost(host, strata)
+      frame:SetParent(host)
+      frame:SetFrameStrata(strata)
+      frame:Raise()
+   end
+
    -- `mode` is "standalone" (centered) or "docked" (to the right of `anchor`); always at the default size
    function Window.Open(newMode, anchor)
       if not frame then
          CreateWindow()
       end
 
-      frame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+      dismissed = false
+      pauseCount, clickAwayPaused = 0, false -- the picker registers its click-away again when it's shown
+
       frame:ClearAllPoints()
       if newMode == "docked" then
+         SetHost(anchor, anchor:GetFrameStrata())
          frame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", DOCK_GAP, 0)
       else
+         SetHost(UIParent, STANDALONE_STRATA)
          frame:SetPoint("CENTER")
       end
+      frame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
 
       frame:Show()
       Window.SetMode(newMode)
       Window.Refresh()
    end
 
+   -- back to standalone mode when the picker closes, staying where it is on the screen
+   function Window.Undock()
+      if not frame then
+         return
+      end
+
+      if frame:GetParent() ~= UIParent then
+         local left, top, scale = frame:GetLeft(), frame:GetTop(), frame:GetEffectiveScale()
+         SetHost(UIParent, STANDALONE_STRATA)
+         frame:ClearAllPoints()
+         if left and top then
+            local toUIParent = scale / frame:GetEffectiveScale()
+            frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * toUIParent, top * toUIParent)
+         else
+            frame:SetPoint("CENTER")
+         end
+      end
+
+      if frame:IsShown() then
+         Window.SetMode("standalone")
+      end
+   end
+
+   -- closed by the manager itself (/fcm, or with the picker it opened with), so Alt+Z won't bring it back
    function Window.Close()
+      dismissed = true
       if frame then
          frame:Hide()
       end

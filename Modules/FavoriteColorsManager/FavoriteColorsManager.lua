@@ -174,8 +174,29 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       return aLeft < bRight and aRight > bLeft and aBottom < bTop and aTop > bBottom
    end
 
+   -- The picker normally cancels & closes on any mouse-down outside it. The manager's own picker stays
+   -- open until the player closes it (Okay, Cancel or Escape), so it stops listening for those clicks;
+   -- another addon's picker gets the game's usual behavior back.
+   local ownPickerStaysOpen = false
+
+   local function KeepOwnPickerOpen()
+      ColorPickerFrame:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+      ownPickerStaysOpen = true
+   end
+
+   local function RestorePickerClickAway()
+      if ownPickerStaysOpen then
+         ownPickerStaysOpen = false
+         -- a hidden picker listens again by itself when it's next shown
+         if ColorPickerFrame:IsShown() then
+            ColorPickerFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
+         end
+      end
+   end
+
    local function OnOtherPicker()
       DropOwnAction()
+      RestorePickerClickAway()
 
       if Window.IsShown() then
          openedWithPicker = false -- it was already open, so it stays open when the picker closes
@@ -188,6 +209,8 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
    -- the picker is never moved (other addons expect it where it is), so the manager steps aside instead
    local function OnOwnPicker()
+      KeepOwnPickerOpen()
+
       local frame = Window.GetFrame()
       if frame and frame:IsShown() and Overlaps(frame, ColorPickerFrame) then
          frame:ClearAllPoints()
@@ -219,8 +242,8 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       if pickerOwner == "other" then
          if openedWithPicker then
             Window.Close()
-         elseif Window.IsShown() then
-            Window.SetMode("standalone") -- stays where it is
+         else
+            Window.Undock() -- stays where it is, out from under the picker
          end
          openedWithPicker = false
       elseif pickerOwner == "self" and ownAction then
@@ -238,6 +261,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          end
       end
 
+      RestorePickerClickAway()
       pickerOwner = nil
    end
 
