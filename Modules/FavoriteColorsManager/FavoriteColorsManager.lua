@@ -28,6 +28,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       return database.profile
    end
 
+   -- shown in the manager's title
+   function FCM.GetProfileName()
+      return database:GetCurrentProfile()
+   end
+
    -- the client's own classes & class colors, so each game version gets the classes it actually has
    local function BuildClassList()
       local classes = {}
@@ -91,6 +96,56 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       },
    }
 
+   -- the Help tab (also opened by /fcm help): how to use the manager, as headed lists
+   local HELP_SECTIONS = {
+      {
+         "With a color picker",
+         "When another addon or a game setting opens the color picker, the manager opens beside it.",
+         "Click Copy, press Ctrl+C, then click the picker's hex box and press Ctrl+V.",
+         "Save Current saves the picker's color as a new favorite.",
+      },
+      {
+         "On its own (/fcm)",
+         "Click a color square to change that color. Cancel puts the old one back.",
+         "Add picks a new color. Its picker stays open until you click Okay or Cancel.",
+      },
+      {
+         "Organizing",
+         "Click a name or description to edit it (Enter saves, Escape cancels).",
+         "Right-click a favorite to rename it, edit its description, move or delete it.",
+         "The sidebar filters by folder. Right-click a folder to rename or delete it; its colors move to Unfiled.",
+         "Search finds favorites by name, description or hex code.",
+      },
+      {
+         "Good to know",
+         "Up to " .. Store.MAX_FAVORITES .. " favorites per profile. Each profile starts with a Classes folder; "
+            .. "resetting the profile brings it back.",
+         "Drag the title bar to move the manager, or its corner to resize it.",
+         "/fcm opens the manager, /fcm options the options, /fcm help this tab.",
+      },
+   }
+
+   local helpArgs = {}
+   for sectionIndex, section in ipairs(HELP_SECTIONS) do
+      local order = sectionIndex * 10
+      helpArgs["header" .. sectionIndex] = { order = order, name = section[1], type = "header" }
+      for line = 2, #section do
+         helpArgs["text" .. sectionIndex .. "_" .. line] = {
+            order = order + line,
+            name = "• " .. section[line],
+            type = "description",
+            width = "full",
+         }
+      end
+   end
+
+   options.args.help = {
+      name = "Help",
+      type = "group",
+      order = 2,
+      args = helpArgs,
+   }
+
    -- the Profiles tab (always last)
    options.args.profile = LibStub("AceDBOptions-3.0"):GetOptionsTable(database)
    options.args.profile.order = -2
@@ -112,7 +167,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
    LibStub("AceConfig-3.0"):RegisterOptionsTable(APP_NAME, options)
    local aceConfigDialog = LibStub("AceConfigDialog-3.0")
-   aceConfigDialog:SetDefaultSize(APP_NAME, 440, 360)
+   aceConfigDialog:SetDefaultSize(APP_NAME, 440, 600) -- tall enough for the Help & Profiles tabs to fit without scrolling
 
    --## ======================================================================
    --## MANAGER WINDOW
@@ -340,6 +395,34 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
+   -- The manager's cog always opens the options window (never toggles it closed). Clicking that window
+   -- would make another addon's picker cancel & close (taking the docked manager along), so that's paused
+   -- until the options window closes. Ace reuses its window frames, so each is hooked only once.
+   local optionsPaused = false
+   local hookedOptionsFrames = {}
+
+   local function OnOptionsFrameHidden()
+      if optionsPaused and not aceConfigDialog.OpenFrames[APP_NAME] then
+         optionsPaused = false
+         Window.ResumePickerClickAway()
+      end
+   end
+
+   Window.onOptionsClick = function()
+      aceConfigDialog:Open(APP_NAME)
+
+      local widget = aceConfigDialog.OpenFrames[APP_NAME]
+      if widget and not optionsPaused then
+         optionsPaused = true
+         Window.PausePickerClickAway()
+
+         if not hookedOptionsFrames[widget.frame] then
+            hookedOptionsFrames[widget.frame] = true
+            widget.frame:HookScript("OnHide", OnOptionsFrameHidden)
+         end
+      end
+   end
+
    FCM.ToggleManager = function()
       if Window.IsShown() then
          Window.Close()
@@ -369,6 +452,10 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
             else
                FCM.Print("The manager isn't available yet.")
             end
+         elseif command == "help" then
+            -- always opens (never toggles closed), on the Help tab
+            aceConfigDialog:Open(APP_NAME)
+            aceConfigDialog:SelectGroup(APP_NAME, "help")
          elseif command == "options" then
             if aceConfigDialog.OpenFrames[APP_NAME] then
                aceConfigDialog:Close(APP_NAME)
@@ -376,7 +463,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
                aceConfigDialog:Open(APP_NAME)
             end
          else
-            FCM.Print("Use /fcm to open the manager, or /fcm options.")
+            FCM.Print("Use /fcm to open the manager, /fcm options, or /fcm help.")
          end
       end
 

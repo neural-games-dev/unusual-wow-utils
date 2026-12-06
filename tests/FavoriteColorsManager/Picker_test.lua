@@ -30,15 +30,40 @@ local function Setup()
       end,
    }
 
+   -- the options window: Open shows it (reusing its frame), its frame hides when it closes
+   OptionsDialog = { OpenFrames = {}, opened = 0 }
+   function OptionsDialog.SetDefaultSize() end
+   function OptionsDialog:SelectGroup(appName, group)
+      self.selected = group
+   end
+   function OptionsDialog:Open(appName)
+      self.opened = self.opened + 1
+      self.optionsFrame = self.optionsFrame or FakeScripts({})
+      self.OpenFrames[appName] = { frame = self.optionsFrame }
+   end
+   function OptionsDialog:CloseOptions()
+      for appName in pairs(self.OpenFrames) do
+         self.OpenFrames[appName] = nil
+      end
+      self.optionsFrame:Fire("OnHide")
+   end
+
    local profile = { openWithPicker = true }
    local database = { profile = profile }
+   function database.GetCurrentProfile()
+      return "Default"
+   end
    function database.RegisterCallback() end
    local libs = {
       ["AceDB-3.0"] = { New = function() return database end },
       ["AceDBOptions-3.0"] = { GetOptionsTable = function() return {} end },
       ["AceConfigRegistry-3.0"] = { NotifyChange = function() end },
-      ["AceConfig-3.0"] = { RegisterOptionsTable = function() end },
-      ["AceConfigDialog-3.0"] = { SetDefaultSize = function() end, OpenFrames = {} },
+      ["AceConfig-3.0"] = {
+         RegisterOptionsTable = function(_, _, options)
+            OptionsDialog.options = options
+         end,
+      },
+      ["AceConfigDialog-3.0"] = OptionsDialog,
    }
    LibStub = function(name)
       return libs[name]
@@ -121,6 +146,7 @@ local function Setup()
    Picker.Footer = { OkayButton = okayButton }
    ColorPickerFrame = Picker
 
+   UWU_TEST = UWU
    assert(loadfile("Modules/FavoriteColorsManager/Store.lua"))("UnusualWowUtils", UWU)
 
    -- the manager window, reduced to the state FavoriteColorsManager.lua drives
@@ -148,6 +174,13 @@ local function Setup()
    end
    function Window.GetFrame() end
    function Window.Refresh() end
+   Window.pauses = 0
+   function Window.PausePickerClickAway()
+      Window.pauses = Window.pauses + 1
+   end
+   function Window.ResumePickerClickAway()
+      Window.pauses = Window.pauses - 1
+   end
    function Window.ResetFilter() end
    function Window.ShowFavorite() end
    function Window.StartEdit() end
@@ -259,6 +292,42 @@ function T.test_another_addon_taking_the_own_picker_restores_outside_clicks()
    Picker:SetupColorPickerAndShow({ r = 1, g = 0, b = 0, swatchFunc = function() end, cancelFunc = function() end })
    Picker:ClickOutside()
    assert(not Picker:IsShown())
+end
+
+function T.test_options_button_opens_options_and_pauses_click_away_until_closed()
+   Setup()
+   OpenAceColorOption() -- docked
+   Window.onOptionsClick()
+   Window.onOptionsClick() -- a second click while it's open pauses only once
+   assert(OptionsDialog.opened == 2 and Window.pauses == 1)
+   assert(Picker:IsShown() and Window.IsShown())
+   OptionsDialog:CloseOptions()
+   assert(Window.pauses == 0)
+   Window.onOptionsClick() -- the reused options frame is only hooked once
+   OptionsDialog:CloseOptions()
+   assert(Window.pauses == 0)
+end
+
+function T.test_help_command_opens_the_help_tab()
+   Setup()
+   SlashCmdList = {}
+   strtrim = function(text)
+      return (text:gsub("^%s+", ""):gsub("%s+$", ""))
+   end
+   local realPrint = print
+   print = function() end -- the startup line
+   UWU_TEST.modules.FavoriteColorsManager.OnAvailable()
+   print = realPrint
+   SlashCmdList.UWUFAVORITECOLORSMANAGER(" HELP ")
+   assert(OptionsDialog.options.args.help.type == "group")
+   assert(OptionsDialog.opened == 1 and OptionsDialog.selected == "help")
+   SlashCmdList.UWUFAVORITECOLORSMANAGER("help") -- opens it again, never toggles it closed
+   assert(OptionsDialog.opened == 2 and OptionsDialog.selected == "help")
+end
+
+function T.test_profile_name_for_the_title()
+   Setup()
+   assert(FCM.GetProfileName() == "Default")
 end
 
 function T.test_picker_closing_undocks_a_manager_the_player_opened()

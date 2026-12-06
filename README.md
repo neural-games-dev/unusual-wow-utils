@@ -76,7 +76,9 @@ Type `/fcm` to open the manager on its own. There, clicking a favorite's color s
 - The sidebar filters by folder: All, Unfiled, or one of your own. Click **+ New folder** to make one, and right-click a folder to rename or delete it (deleting a folder moves its colors to Unfiled). New favorites start out Unfiled.
 - Every profile starts with a **Classes** folder holding each class's color. They're ordinary favorites, so keep, change or delete them as you like; resetting the profile brings the folder back.
 - Drag the window by its title bar and resize it from its bottom-right corner. Neither is remembered: it always reopens docked to the picker (or centered, with `/fcm`) at its default size.
-- Favorites are shared by all your characters through the "Default" profile. Use the options window's Profiles tab to make other sets and switch, copy or reset them.
+- Favorites are shared by all your characters through the "Default" profile. Use the options window's Profiles tab to make other sets and switch, copy or reset them. The manager's title shows which profile you're on, e.g. "Favorite Colors (Default)".
+- The cog next to **Add**/**Save Current** opens the options window without closing the manager or the color picker.
+- `/fcm help` opens the options window's **Help** tab, a short guide to all of the above.
 
 ### Mobile Banking Timer
 

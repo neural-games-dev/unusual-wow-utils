@@ -25,7 +25,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local FULL_TOOLTIP = "You have " .. Store.MAX_FAVORITES
       .. " favorites, the most you can keep. Delete one to add another."
 
-   local frame, searchBox, primaryButton, counter
+   local frame, titleText, searchBox, primaryButton, counter
    local sidebarBox, listBox
    local mode -- "standalone" | "docked" | nil while closed
    local selectedFilter = "all" -- "all", "unfiled" or a folder id
@@ -40,6 +40,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    Window.onSwatchClick = nil -- function(fav)
    Window.onClose = nil -- function()
    Window.onNewFolder = nil -- function(), set below with the folder popups
+   Window.onOptionsClick = nil -- function()
 
    local function GetSearchText()
       return searchBox and searchBox:GetText() or ""
@@ -365,6 +366,10 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
+   -- also for the options window (see FavoriteColorsManager.lua); every pause needs a matching resume
+   Window.PausePickerClickAway = PausePickerClickAway
+   Window.ResumePickerClickAway = ResumePickerClickAway
+
    -- a context menu that pauses the click-away until it's closed (when the menu can say so)
    local function OpenContextMenu(owner, generator)
       MenuUtil.CreateContextMenu(owner, function(ownerRegion, root)
@@ -575,13 +580,13 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          end
       end)
 
-      if frame.TitleText then
-         frame.TitleText:SetText("Favorite Colors")
-      else
-         local title = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-         title:SetPoint("TOP", 0, -5)
-         title:SetText("Favorite Colors")
-      end
+      -- "Favorite Colors (<profile>)", set by Refresh; a long profile name is cut short before the close button
+      titleText = frame.TitleText or frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      titleText:ClearAllPoints()
+      titleText:SetPoint("TOPLEFT", 28, -5)
+      titleText:SetPoint("TOPRIGHT", -28, -5)
+      titleText:SetJustifyH("CENTER")
+      titleText:SetWordWrap(false)
 
       -- drag by the title bar
       local titleBar = CreateFrame("Frame", nil, frame)
@@ -610,9 +615,27 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          frame:StopMovingOrSizing()
       end)
 
+      -- opens the options window, leaving the manager & any picker open
+      local optionsButton = CreateFrame("Button", nil, frame)
+      optionsButton:SetSize(20, 20)
+      optionsButton:SetPoint("TOPRIGHT", -12, -30)
+      optionsButton:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
+      optionsButton:SetHighlightTexture("Interface\\Buttons\\UI-OptionsButton", "ADD")
+      optionsButton:SetScript("OnClick", function()
+         if Window.onOptionsClick then
+            Window.onOptionsClick()
+         end
+      end)
+      optionsButton:SetScript("OnEnter", function(self)
+         GameTooltip:SetOwner(self, "ANCHOR_TOP")
+         GameTooltip:SetText("Options", 1, 1, 1)
+         GameTooltip:Show()
+      end)
+      optionsButton:SetScript("OnLeave", GameTooltip_Hide)
+
       primaryButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
       primaryButton:SetSize(110, 22)
-      primaryButton:SetPoint("TOPRIGHT", -10, -29)
+      primaryButton:SetPoint("RIGHT", optionsButton, "LEFT", -6, 0)
       primaryButton:SetMotionScriptsWhileDisabled(true) -- so the "full" tooltip shows while it's greyed out
       primaryButton:SetScript("OnClick", function()
          if Window.onPrimaryClick then
@@ -685,6 +708,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       listBox:SetDataProvider(CreateDataProvider(Store.Filter(p, selectedFilter, GetSearchText())),
          ScrollBoxConstants.RetainScrollPosition)
 
+      titleText:SetText("Favorite Colors (" .. FCM.GetProfileName() .. ")")
       counter:SetText(#p.favorites .. " / " .. Store.MAX_FAVORITES)
       primaryButton:SetEnabled(not Store.IsFull(p))
    end
@@ -722,12 +746,18 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
 
       dismissed = false
-      pauseCount, clickAwayPaused = 0, false -- the picker registers its click-away again when it's shown
+      clickAwayPaused = false -- the picker listens for clicks again whenever it's shown
 
       frame:ClearAllPoints()
       if newMode == "docked" then
          SetHost(anchor, anchor:GetFrameStrata())
          frame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", DOCK_GAP, 0)
+
+         -- a menu, popup or the options window that's still open keeps this picker's click-away paused too
+         if pauseCount > 0 and anchor:IsShown() then
+            anchor:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+            clickAwayPaused = true
+         end
       else
          SetHost(UIParent, STANDALONE_STRATA)
          frame:SetPoint("CENTER")

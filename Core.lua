@@ -282,6 +282,7 @@ UWU:RegisterModule("FavoriteColorsManager", {
    commandHelp = {
       { "/fcm", "Open or close the manager" },
       { "/fcm options", "Open or close the options window" },
+      { "/fcm help", "Show how to use the manager (the options window's Help tab)" },
    },
    configApp = "FavoriteColorsManager",
 })
