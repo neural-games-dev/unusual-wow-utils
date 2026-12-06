@@ -29,6 +29,9 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local mode -- "standalone" | "docked" | nil while closed
    local selectedFilter = "all" -- "all", "unfiled" or a folder id
 
+   -- defined in the EDITING section, used by the rows
+   local StartEdit, FinishEdit, ShowFavoriteMenu, ShowFolderMenu
+
    -- set by FavoriteColorsManager.lua
    Window.onPrimaryClick = nil -- function()
    Window.onSwatchClick = nil -- function(fav)
@@ -132,6 +135,18 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       row.highlight:SetAllPoints()
       row.highlight:SetColorTexture(1, 1, 1, 0.05)
 
+      -- click the name or description to edit it; right-click for the menu
+      row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+      row:SetScript("OnClick", function(self, button)
+         if button == "RightButton" then
+            ShowFavoriteMenu(self)
+         elseif self.name:IsMouseOver() then
+            StartEdit(self.fav.id, "name")
+         elseif self.desc:IsShown() and self.desc:IsMouseOver() then
+            StartEdit(self.fav.id, "desc")
+         end
+      end)
+
       row.built = true
    end
 
@@ -163,9 +178,14 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    --## ======================================================================
    --## SIDEBAR
    --## ======================================================================
-   local function SidebarRow_OnClick(self)
+   local function SidebarRow_OnClick(self, button)
       local entry = self.entry
-      if entry.key == "new" then
+      if button == "RightButton" then
+         -- only the player's own folders have a menu
+         if type(entry.key) == "number" then
+            ShowFolderMenu(self, entry.key)
+         end
+      elseif entry.key == "new" then
          if Window.onNewFolder then
             Window.onNewFolder()
          end
@@ -221,6 +241,237 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
       table.insert(entries, { key = "new", label = "+ New folder" })
       return entries
+   end
+
+   --## ======================================================================
+   --## EDITING
+   --## ======================================================================
+   -- One editor for the whole list (rows are pooled), placed over the name or description being edited.
+   -- Enter or clicking elsewhere saves, Escape cancels. An empty name is refused by the store (reverts).
+   local editor
+
+   local function FindRow(favId)
+      return listBox:FindFrameByPredicate(function(_, data)
+         return data.id == favId
+      end)
+   end
+
+   -- ends the current edit, saving it when `save` is true. Returns whether an edit was open.
+   function FinishEdit(save)
+      if not editor or not editor.favId then
+         return false
+      end
+
+      local favId, field, text = editor.favId, editor.field, editor:GetText()
+      editor.favId = nil -- first, since clearing the focus below runs OnEditFocusLost
+      editor:ClearFocus()
+      editor:Hide()
+
+      if save then
+         Store.UpdateFavorite(FCM.GetProfile(), favId, { [field] = text })
+      end
+      return true
+   end
+
+   local function SaveEdit()
+      if FinishEdit(true) then
+         Window.Refresh()
+      end
+   end
+
+   local function CreateEditor()
+      editor = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
+      editor:Hide()
+      editor:SetAutoFocus(false)
+      editor:SetScript("OnEnterPressed", SaveEdit)
+      editor:SetScript("OnEditFocusLost", SaveEdit)
+      editor:SetScript("OnEscapePressed", function()
+         FinishEdit(false)
+      end)
+   end
+
+   -- `field` is "name" or "desc"
+   local function PlaceEditor(favId, field)
+      local row = FindRow(favId)
+      if not row then
+         return
+      end
+
+      if not editor then
+         CreateEditor()
+      end
+
+      editor:ClearAllPoints()
+      if field == "name" then
+         editor:SetFontObject("GameFontHighlight")
+         editor:SetHeight(20)
+         editor:SetPoint("LEFT", row.name, "LEFT", -1, 0)
+         editor:SetMaxLetters(60)
+      else
+         editor:SetFontObject("GameFontHighlightSmall")
+         editor:SetHeight(16)
+         if row.desc:IsShown() then
+            editor:SetPoint("LEFT", row.desc, "LEFT", -1, 0)
+         else
+            -- no description yet: where it would be, under the name
+            editor:SetPoint("BOTTOMLEFT", row.swatchBorder, "BOTTOMRIGHT", 7, -3)
+         end
+         editor:SetMaxLetters(120)
+      end
+      editor:SetPoint("RIGHT", row.hexBox, "LEFT", -10, 0)
+      editor:SetFrameLevel(row:GetFrameLevel() + 10)
+
+      editor.favId, editor.field = favId, field
+      editor:SetText(row.fav[field])
+      editor:Show()
+      editor:SetFocus()
+      editor:HighlightText()
+   end
+
+   function StartEdit(favId, field)
+      FinishEdit(true)
+      Window.ShowFavorite(favId) -- scrolls it into view if it isn't
+      -- next frame, once any scrolling (which ends edits) has settled
+      C_Timer.After(0, function()
+         PlaceEditor(favId, field)
+      end)
+   end
+
+   -- `data` is { folderId } to rename that folder, or {} to make a new one
+   StaticPopupDialogs.UWU_FCM_FOLDER_NAME = {
+      text = "%s",
+      button1 = ACCEPT,
+      button2 = CANCEL,
+      hasEditBox = true,
+      maxLetters = 40,
+      OnShow = function(self, data)
+         local editBox = self.GetEditBox and self:GetEditBox() or self.editBox
+         editBox:SetText(data.current or "")
+         editBox:HighlightText()
+      end,
+      OnAccept = function(self, data)
+         local editBox = self.GetEditBox and self:GetEditBox() or self.editBox
+         data.submit(editBox:GetText())
+      end,
+      EditBoxOnEnterPressed = function(editBox, data)
+         data.submit(editBox:GetText())
+         editBox:GetParent():Hide()
+      end,
+      EditBoxOnEscapePressed = function(editBox)
+         editBox:GetParent():Hide()
+      end,
+      timeout = 0,
+      whileDead = true,
+      hideOnEscape = true,
+      preferredIndex = 3,
+   }
+
+   -- `data` is { confirm = function() }
+   StaticPopupDialogs.UWU_FCM_CONFIRM_DELETE = {
+      text = "%s",
+      button1 = DELETE,
+      button2 = CANCEL,
+      OnAccept = function(_, data)
+         data.confirm()
+      end,
+      timeout = 0,
+      whileDead = true,
+      hideOnEscape = true,
+      preferredIndex = 3,
+   }
+
+   -- `folderId` nil makes a new folder
+   local function ShowFolderNamePopup(folderId)
+      local folder = folderId and Store.GetFolder(FCM.GetProfile(), folderId)
+      local prompt = folder and ("Rename the " .. folder.name .. " folder:") or "Name the new folder:"
+
+      StaticPopup_Show("UWU_FCM_FOLDER_NAME", prompt, nil, {
+         current = folder and folder.name,
+         submit = function(text)
+            local p = FCM.GetProfile()
+            local ok
+            if folderId then
+               ok = Store.RenameFolder(p, folderId, text)
+            else
+               ok = Store.AddFolder(p, text) ~= nil
+            end
+
+            if ok then
+               Window.Refresh()
+            else
+               FCM.Print("A folder needs a name that isn't already used.")
+            end
+         end,
+      })
+   end
+
+   local function ConfirmDelete(question, deleteFunc)
+      StaticPopup_Show("UWU_FCM_CONFIRM_DELETE", question, nil, {
+         confirm = function()
+            deleteFunc(FCM.GetProfile())
+            Window.Refresh()
+         end,
+      })
+   end
+
+   function ShowFavoriteMenu(row)
+      local fav = row.fav
+
+      local function IsInFolder(folderKey)
+         return (fav.folder or "unfiled") == folderKey
+      end
+
+      local function MoveToFolder(folderKey)
+         Store.MoveFavorite(FCM.GetProfile(), fav.id, folderKey ~= "unfiled" and folderKey or nil)
+         Window.Refresh()
+         return MenuResponse.Close
+      end
+
+      MenuUtil.CreateContextMenu(row, function(_, root)
+         root:CreateTitle(fav.name)
+         root:CreateButton("Rename", function()
+            StartEdit(fav.id, "name")
+         end)
+         root:CreateButton("Edit Description", function()
+            StartEdit(fav.id, "desc")
+         end)
+
+         local moveMenu = root:CreateButton("Move to Folder")
+         moveMenu:CreateRadio("Unfiled", IsInFolder, MoveToFolder, "unfiled")
+         for _, folder in ipairs(Store.SortedFolders(FCM.GetProfile())) do
+            moveMenu:CreateRadio(folder.name, IsInFolder, MoveToFolder, folder.id)
+         end
+
+         root:CreateDivider()
+         root:CreateButton("Delete", function()
+            ConfirmDelete("Delete " .. fav.name .. "?", function(p)
+               Store.DeleteFavorite(p, fav.id)
+            end)
+         end)
+      end)
+   end
+
+   function ShowFolderMenu(sidebarRow, folderId)
+      local folder = Store.GetFolder(FCM.GetProfile(), folderId)
+      if not folder then
+         return
+      end
+
+      MenuUtil.CreateContextMenu(sidebarRow, function(_, root)
+         root:CreateTitle(folder.name)
+         root:CreateButton("Rename", function()
+            ShowFolderNamePopup(folderId)
+         end)
+         root:CreateButton("Delete", function()
+            ConfirmDelete("Delete the " .. folder.name .. " folder? Its colors move to Unfiled.", function(p)
+               Store.DeleteFolder(p, folderId)
+            end)
+         end)
+      end)
+   end
+
+   Window.onNewFolder = function()
+      ShowFolderNamePopup(nil)
    end
 
    --## ======================================================================
@@ -330,7 +581,15 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       listBox:SetPoint("TOPLEFT", sidebarBox, "TOPRIGHT", 18, 0)
       listBox:SetPoint("BOTTOMRIGHT", -22, 26)
 
+      -- the editor sits over one row's text, and rows are reused while scrolling, so scrolling ends the edit
+      listBox:RegisterCallback(BaseScrollBoxEvents.OnScroll, function()
+         if FinishEdit(true) then
+            C_Timer.After(0, Window.Refresh)
+         end
+      end, frame)
+
       frame:SetScript("OnHide", function()
+         FinishEdit(true)
          mode = nil
          if Window.onClose then
             Window.onClose()
@@ -346,6 +605,8 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       if not frame then
          return
       end
+
+      FinishEdit(true) -- saved before the rows under the editor change
 
       local p = FCM.GetProfile()
       if type(selectedFilter) == "number" and not Store.GetFolder(p, selectedFilter) then
@@ -433,8 +694,14 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
 
       Window.Refresh()
-      listBox:ScrollToElementDataByPredicate(function(data)
-         return data.id == id
-      end, ScrollBoxConstants.AlignCenter)
+      -- only scrolls when its row is out of view, so clicking a row never moves the list under the mouse
+      if not FindRow(id) then
+         listBox:ScrollToElementDataByPredicate(function(data)
+            return data.id == id
+         end, ScrollBoxConstants.AlignCenter)
+      end
    end
+
+   -- edits a favorite's "name" or "desc" in place (scrolling it into view first)
+   Window.StartEdit = StartEdit
 end)
