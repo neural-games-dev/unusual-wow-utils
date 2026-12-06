@@ -115,6 +115,22 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    aceConfigDialog:SetDefaultSize(APP_NAME, 440, 360)
 
    --## ======================================================================
+   --## MANAGER WINDOW
+   --## ======================================================================
+   local Window = FCM.Window
+
+   FCM.ToggleManager = function()
+      if Window.IsShown() then
+         Window.Close()
+      else
+         Window.Open("standalone")
+      end
+   end
+
+   -- a profile switch shows the new profile's favorites from "All"
+   FCM.OnDataChanged = Window.ResetFilter
+
+   --## ======================================================================
    --## SLASH COMMAND
    --## ======================================================================
    -- run by UwU at login (see ShowAvailableModules in Core.lua)
