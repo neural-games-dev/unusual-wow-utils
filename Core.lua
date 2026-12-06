@@ -275,6 +275,17 @@ UWU:RegisterModule("ChatTabCycler", {
    end,
 })
 
+UWU:RegisterModule("FavoriteColorsManager", {
+   title = "Favorite Colors Manager",
+   desc = "Keeps up to 100 favorite colors, named & foldered, beside the game's color picker so you can copy their hex codes.",
+   slashCommands = { "/fcm" },
+   commandHelp = {
+      { "/fcm", "Open or close the manager" },
+      { "/fcm options", "Open or close the options window" },
+   },
+   configApp = "FavoriteColorsManager",
+})
+
 --## ==========================================================================
 --## SETTINGS WINDOW & SLASH COMMAND
 --## ==========================================================================
@@ -504,6 +515,7 @@ local FIXED_SIZE_WINDOWS = {
    AutoDungeonQueue = true, -- /adq (WoW Forever only)
    CombatInterfaceManager = true, -- /cim
    Compass = true, -- /compass
+   FavoriteColorsManager = true, -- /fcm options
    MobileBankingTimer = true, -- /mbt
    ["Quest Log Counter"] = true, -- /qlc
 }
