@@ -383,6 +383,9 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       if Window.GetMode() ~= "standalone" then
          return -- never a second picker on top of another addon's
       end
+      -- an unfinished recolor (the picker stays open while the manager is used) is undone first, as Cancel
+      -- would, so its original color is what's read below even when it's this same favorite
+      DropOwnAction()
       OpenOwnPicker(fav.hex, { kind = "recolor", favId = fav.id, originalHex = fav.hex })
    end
 
@@ -391,6 +394,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       if Window.GetMode() == "docked" then
          AddFavorite(GetPickerHex())
       else
+         DropOwnAction() -- an unfinished recolor is undone, as Cancel would
          OpenOwnPicker("FFFFFF", { kind = "add", hex = "FFFFFF" })
       end
    end

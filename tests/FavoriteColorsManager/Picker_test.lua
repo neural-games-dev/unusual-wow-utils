@@ -330,6 +330,34 @@ function T.test_profile_name_for_the_title()
    assert(FCM.GetProfileName() == "Default")
 end
 
+function T.test_recoloring_another_favorite_undoes_the_unfinished_recolor()
+   Setup()
+   FCM.ToggleManager()
+   local mage = Favorites()[1]
+   local original = mage.hex
+   local other = Store.AddFavorite(FCM.GetProfile(), "112233", "Other")
+   Window.onSwatchClick(mage)
+   Picker:PickColor(0, 0, 0)
+   Window.onSwatchClick(other) -- the picker stays open, now on the other favorite
+   assert(mage.hex == original, "the first recolor was kept without Okay")
+   Picker:PickColor(1, 1, 1)
+   Picker:ClickCancel()
+   assert(other.hex == "112233" and mage.hex == original)
+end
+
+function T.test_recoloring_the_same_favorite_again_keeps_its_real_original()
+   Setup()
+   FCM.ToggleManager()
+   local mage = Favorites()[1]
+   local original = mage.hex
+   Window.onSwatchClick(mage)
+   Picker:PickColor(0, 0, 0)
+   Window.onSwatchClick(mage)
+   Picker:PickColor(1, 1, 1)
+   Picker:ClickCancel()
+   assert(mage.hex == original, "Cancel put back the half-picked color")
+end
+
 function T.test_picker_closing_undocks_a_manager_the_player_opened()
    Setup()
    FCM.ToggleManager() -- opened by the player
