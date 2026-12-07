@@ -48,12 +48,26 @@ local function Setup()
       self.optionsFrame:Fire("OnHide")
    end
 
+   -- AceDB: switching swaps the profile table, a reset wipes the current one in place; then it fires the event
    local profile = { openWithPicker = true }
-   local database = { profile = profile }
+   local database = { profile = profile, callbacks = {} }
+   Database = database
    function database.GetCurrentProfile()
       return "Default"
    end
-   function database.RegisterCallback() end
+   function database.RegisterCallback(_, event, fn)
+      database.callbacks[event] = fn
+   end
+   function database:SwitchTo(newProfile)
+      self.profile = newProfile
+      self.callbacks.OnProfileChanged("OnProfileChanged", self)
+   end
+   function database:Reset()
+      for key in pairs(self.profile) do
+         self.profile[key] = nil
+      end
+      self.callbacks.OnProfileReset("OnProfileReset", self)
+   end
    local libs = {
       ["AceDB-3.0"] = { New = function() return database end },
       ["AceDBOptions-3.0"] = { GetOptionsTable = function() return {} end },
@@ -356,6 +370,41 @@ function T.test_recoloring_the_same_favorite_again_keeps_its_real_original()
    Picker:PickColor(1, 1, 1)
    Picker:ClickCancel()
    assert(mage.hex == original, "Cancel put back the half-picked color")
+end
+
+function T.test_profile_switch_undoes_the_recolor_in_its_own_profile()
+   Setup()
+   FCM.ToggleManager()
+   local profileA = FCM.GetProfile()
+   local mageA = profileA.favorites[1]
+   local original = mageA.hex
+   Window.onSwatchClick(mageA)
+   Picker:PickColor(0, 0, 0)
+   Database:SwitchTo({}) -- a new profile, seeded with the same Classes (same ids)
+   local mageB = FCM.GetProfile().favorites[1]
+   assert(mageA.hex == original, "the old profile kept the unfinished recolor")
+   assert(mageB.hex == original, "the new profile was recolored")
+   assert(not Picker:IsShown(), "the picker stayed open on a favorite that isn't shown any more")
+   Picker:SetupColorPickerAndShow({ r = 1, g = 1, b = 1, swatchFunc = function() end, cancelFunc = function() end })
+   Picker:ClickCancel()
+   assert(mageB.hex == original and mageA.hex == original)
+end
+
+function T.test_profile_reset_drops_the_recolor_without_writing_it_back()
+   Setup()
+   FCM.ToggleManager()
+   local mage = Favorites()[1]
+   local classColor = mage.hex
+   Store.UpdateFavorite(FCM.GetProfile(), mage.id, { hex = "ABCDEF" })
+   Window.onSwatchClick(mage)
+   Picker:PickColor(0, 0, 0)
+   Database:Reset() -- wiped and seeded again: the same ids, back to the class colors
+   local stillShown = Picker:IsShown()
+   if stillShown then
+      Picker:ClickCancel() -- would write the old color back
+   end
+   assert(Favorites()[1].hex == classColor, "the old color was written into the reset profile")
+   assert(not stillShown, "the picker stayed open")
 end
 
 function T.test_picker_closing_undocks_a_manager_the_player_opened()

@@ -151,11 +151,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    options.args.profile.order = -2
 
    -- switching, copying or resetting a profile shows the new profile's favorites
-   local function OnProfileChanged()
+   local function OnProfileChanged(event)
       EnsureProfile()
 
       if FCM.OnDataChanged then
-         FCM.OnDataChanged()
+         FCM.OnDataChanged(event)
       end
 
       LibStub("AceConfigRegistry-3.0"):NotifyChange(APP_NAME)
@@ -194,8 +194,8 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
-   local function AddFavorite(hex)
-      local fav, err = Store.AddFavorite(FCM.GetProfile(), hex)
+   local function AddFavorite(profile, hex)
+      local fav, err = Store.AddFavorite(profile, hex)
       if fav then
          ShowNewFavorite(fav)
       elseif err == "full" then
@@ -203,8 +203,8 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
-   local function SetFavoriteHex(favId, hex)
-      Store.UpdateFavorite(FCM.GetProfile(), favId, { hex = hex })
+   local function SetFavoriteHex(profile, favId, hex)
+      Store.UpdateFavorite(profile, favId, { hex = hex })
       Window.Refresh()
    end
 
@@ -215,7 +215,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    -- a recolor that never got its Okay or Cancel (another addon took over the picker) is undone
    local function DropOwnAction()
       if ownAction and ownAction.kind == "recolor" then
-         SetFavoriteHex(ownAction.favId, ownAction.originalHex)
+         SetFavoriteHex(ownAction.profile, ownAction.favId, ownAction.originalHex)
       end
       ownAction = nil
    end
@@ -307,7 +307,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          -- button to watch (an older picker), a hide without Cancel is an Okay.
          local confirmed = ownAction.confirmed or (not okayButton and not ownAction.cancelled)
          if confirmed and ownAction.kind == "add" then
-            AddFavorite(ownAction.hex)
+            AddFavorite(ownAction.profile, ownAction.hex)
             ownAction = nil
          elseif confirmed then
             ownAction = nil
@@ -347,6 +347,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
    local function OpenOwnPicker(hex, action)
       local r, g, b = Store.RGBFromHex(hex)
+      action.profile = FCM.GetProfile() -- it only ever changes the profile it started in
       ownAction = action
 
       openingOwn = true
@@ -360,7 +361,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
                return
             end
             if action.kind == "recolor" then
-               SetFavoriteHex(action.favId, GetPickerHex())
+               SetFavoriteHex(action.profile, action.favId, GetPickerHex())
             else
                action.hex = GetPickerHex()
             end
@@ -370,7 +371,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
                return
             end
             if action.kind == "recolor" then
-               SetFavoriteHex(action.favId, action.originalHex)
+               SetFavoriteHex(action.profile, action.favId, action.originalHex)
             end
             action.cancelled = true
          end,
@@ -392,7 +393,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    -- "Add" (standalone) picks a new color; "Save Current" (docked) saves the color the picker is showing
    Window.onPrimaryClick = function()
       if Window.GetMode() == "docked" then
-         AddFavorite(GetPickerHex())
+         AddFavorite(FCM.GetProfile(), GetPickerHex())
       else
          DropOwnAction() -- an unfinished recolor is undone, as Cancel would
          OpenOwnPicker("FFFFFF", { kind = "add", hex = "FFFFFF" })
@@ -438,8 +439,25 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
-   -- a profile switch shows the new profile's favorites from "All"
-   FCM.OnDataChanged = Window.ResetFilter
+   -- The manager's own picker was working on a favorite of the old profile, which isn't shown any more, so
+   -- it's closed. After a switch, the old profile gets its color back (as Cancel would). After a copy or
+   -- reset, that profile's favorites were just replaced, so nothing is written back.
+   local function AbandonOwnPicker(putColorBack)
+      if putColorBack then
+         DropOwnAction()
+      end
+      ownAction = nil
+
+      if pickerOwner == "self" and ColorPickerFrame:IsShown() then
+         ColorPickerFrame:Hide()
+      end
+   end
+
+   -- `event` is the AceDB callback: OnProfileChanged, OnProfileCopied or OnProfileReset
+   FCM.OnDataChanged = function(event)
+      AbandonOwnPicker(event == "OnProfileChanged")
+      Window.ResetFilter() -- the new profile's favorites, from "All"
+   end
 
    --## ======================================================================
    --## SLASH COMMAND
