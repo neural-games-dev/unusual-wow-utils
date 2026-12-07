@@ -3,7 +3,7 @@
 ## Title: Unusual WoW Utils
 ## Version: 1.0
 ## IconTexture: Interface\Icons\Trade_Engineering
-## SavedVariables: AutoDungeonQueueDB, CombatInterfaceManagerDB, CompassDB, CooldownBarGlobalDB, MobileBankingTimerDB, ObviousStatusesDB, UnusualWowUtilsDB
+## SavedVariables: AutoDungeonQueueDB, CombatInterfaceManagerDB, CompassDB, CooldownBarGlobalDB, FavoriteColorsManagerDB, MobileBankingTimerDB, ObviousStatusesDB, UnusualWowUtilsDB
 ## OptionalDeps: CombatInterfaceManager, CooldownBarGlobal, QuestLogCounter
 
 # 3rd party libs
@@ -42,3 +42,8 @@ Modules\AutoDungeonQueue\AutoDungeonQueue.lua
 
 # Chat Tab Cycler
 Modules\ChatTabCycler\ChatTabCycler.lua
+
+# Favorite Colors Manager
+Modules\FavoriteColorsManager\Store.lua
+Modules\FavoriteColorsManager\Window.lua
+Modules\FavoriteColorsManager\FavoriteColorsManager.lua

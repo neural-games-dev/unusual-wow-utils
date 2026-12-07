@@ -275,6 +275,18 @@ UWU:RegisterModule("ChatTabCycler", {
    end,
 })
 
+UWU:RegisterModule("FavoriteColorsManager", {
+   title = "Favorite Colors Manager",
+   desc = "Keeps up to 100 favorite colors, named & foldered, beside the game's color picker so you can copy their hex codes.",
+   slashCommands = { "/fcm" },
+   commandHelp = {
+      { "/fcm", "Open or close the manager" },
+      { "/fcm options", "Open or close the options window" },
+      { "/fcm help", "Show how to use the manager (the options window's Help tab)" },
+   },
+   configApp = "FavoriteColorsManager",
+})
+
 --## ==========================================================================
 --## SETTINGS WINDOW & SLASH COMMAND
 --## ==========================================================================
@@ -504,14 +516,107 @@ local FIXED_SIZE_WINDOWS = {
    AutoDungeonQueue = true, -- /adq (WoW Forever only)
    CombatInterfaceManager = true, -- /cim
    Compass = true, -- /compass
+   FavoriteColorsManager = true, -- /fcm options
    MobileBankingTimer = true, -- /mbt
    ["Quest Log Counter"] = true, -- /qlc
 }
 
+-- WoW Forever's own windows (e.g. the color picker) have a bronze dialog border, but Ace draws its windows
+-- with older textures that stay grey there. So on Forever, our windows get the game's border & title plate
+-- (the color picker's templates & border layout) while they're open. Ace reuses its windows for other
+-- options (and other addons), so its own look is put back when one closes.
+local ACE_HEADER_TEXTURE = 131080 -- Interface\DialogFrame\UI-DialogBox-Header, Ace's title plate
+
+local function IsOurWindow(appName)
+   if appName == addonName then
+      return true
+   end
+   for _, mod in pairs(UWU.modules) do
+      if mod.configApp == appName then
+         return true
+      end
+   end
+   return false
+end
+
+local function UsesForeverDialogLook()
+   local GetTemplateInfo = C_XMLUtil and C_XMLUtil.GetTemplateInfo
+   return UWU.IS_FOREVER and GetTemplateInfo ~= nil
+      and GetTemplateInfo("DialogBorderTemplate") ~= nil and GetTemplateInfo("DialogHeaderTemplate") ~= nil
+end
+
+-- shows or hides Ace's own border, background & title plate (the window itself stays)
+local function SetAceLookShown(widget, shown)
+   local frame = widget.frame
+   local alpha = shown and 1 or 0
+   frame:SetBackdropColor(0, 0, 0, alpha) -- Ace's colors
+   frame:SetBackdropBorderColor(1, 1, 1, alpha)
+   for _, region in ipairs({ frame:GetRegions() }) do
+      if region:IsObjectType("Texture") and region:GetTexture() == ACE_HEADER_TEXTURE then
+         region:SetAlpha(alpha)
+      end
+   end
+   widget.titletext:SetAlpha(alpha)
+end
+
+local function RestoreAceLook(frame)
+   local look = frame.uwuForeverLook
+   if look and look:IsShown() then
+      look:Hide()
+      SetAceLookShown(frame.obj, true)
+   end
+end
+
+local function ApplyForeverDialogLook(widget)
+   local frame = widget.frame
+   local look = frame.uwuForeverLook
+
+   -- made once per Ace window, then reused whenever that window shows one of ours
+   if not look then
+      look = CreateFrame("Frame", nil, frame)
+      look:SetAllPoints()
+      look.layoutType = ColorPickerFrame.layoutType -- read by the border as it's made, as the picker's is
+      look.Border = CreateFrame("Frame", nil, look, "DialogBorderTemplate")
+      if look.Border:GetNumPoints() == 0 then
+         look.Border:SetAllPoints()
+      end
+      look.Header = CreateFrame("Frame", nil, look, "DialogHeaderTemplate")
+      if look.Header:GetNumPoints() == 0 then
+         look.Header:SetPoint("TOP", 0, 12)
+      end
+      frame.uwuForeverLook = look
+      frame:HookScript("OnHide", RestoreAceLook)
+   end
+
+   -- under the window's contents (which sit a level above the window), with the title plate on top
+   local level = frame:GetFrameLevel()
+   look:SetFrameLevel(level)
+   look.Border:SetFrameLevel(level)
+   look.Header:SetFrameLevel(level + 5)
+
+   local title = widget.titletext:GetText() or ""
+   if look.Header.Setup then
+      look.Header:Setup(title)
+   else
+      look.Header.Text:SetText(title)
+   end
+
+   look:Show()
+   SetAceLookShown(widget, false)
+end
+
 hooksecurefunc(LibStub("AceConfigDialog-3.0"), "Open", function(dialog, appName, container)
-   local widget = not container and FIXED_SIZE_WINDOWS[appName] and dialog.OpenFrames[appName]
-   if widget then
+   local widget = not container and dialog.OpenFrames[appName]
+   if not widget then
+      return
+   end
+
+   if FIXED_SIZE_WINDOWS[appName] then
       widget:EnableResize(false)
+   end
+
+   if IsOurWindow(appName) and UsesForeverDialogLook() then
+      ApplyForeverDialogLook(widget)
    end
 end)
 
