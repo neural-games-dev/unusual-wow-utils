@@ -456,6 +456,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    -- `event` is the AceDB callback: OnProfileChanged, OnProfileCopied or OnProfileReset
    FCM.OnDataChanged = function(event)
       AbandonOwnPicker(event == "OnProfileChanged")
+      Window.ClosePopups() -- a delete or folder name asked about the old profile
       Window.ResetFilter() -- the new profile's favorites, from "All"
    end
 

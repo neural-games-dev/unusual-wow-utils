@@ -433,15 +433,17 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    }
 
    -- `folderId` nil makes a new folder
+   -- The popups act on the profile they were opened in. A profile switch, copy or reset closes them anyway
+   -- (Window.ClosePopups), since what they ask about isn't shown any more.
    local function ShowFolderNamePopup(folderId)
-      local folder = folderId and Store.GetFolder(FCM.GetProfile(), folderId)
+      local p = FCM.GetProfile()
+      local folder = folderId and Store.GetFolder(p, folderId)
       local prompt = folder and ("Rename the " .. folder.name .. " folder:") or "Name the new folder:"
 
       PausePickerClickAway()
       StaticPopup_Show("UWU_FCM_FOLDER_NAME", prompt, nil, {
          current = folder and folder.name,
          submit = function(text)
-            local p = FCM.GetProfile()
             local ok
             if folderId then
                ok = Store.RenameFolder(p, folderId, text)
@@ -459,13 +461,19 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    end
 
    local function ConfirmDelete(question, deleteFunc)
+      local p = FCM.GetProfile()
       PausePickerClickAway()
       StaticPopup_Show("UWU_FCM_CONFIRM_DELETE", question, nil, {
          confirm = function()
-            deleteFunc(FCM.GetProfile())
+            deleteFunc(p)
             Window.Refresh()
          end,
       })
+   end
+
+   function Window.ClosePopups()
+      StaticPopup_Hide("UWU_FCM_FOLDER_NAME")
+      StaticPopup_Hide("UWU_FCM_CONFIRM_DELETE")
    end
 
    function ShowFavoriteMenu(row)

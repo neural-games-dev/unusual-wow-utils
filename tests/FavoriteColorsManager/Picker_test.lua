@@ -196,6 +196,10 @@ local function Setup()
       Window.pauses = Window.pauses - 1
    end
    function Window.ResetFilter() end
+   Window.popupsClosed = 0
+   function Window.ClosePopups()
+      Window.popupsClosed = Window.popupsClosed + 1
+   end
    function Window.ShowFavorite() end
    function Window.StartEdit() end
    UWU.FCM.Window = Window
@@ -405,6 +409,15 @@ function T.test_profile_reset_drops_the_recolor_without_writing_it_back()
    end
    assert(Favorites()[1].hex == classColor, "the old color was written into the reset profile")
    assert(not stillShown, "the picker stayed open")
+end
+
+function T.test_profile_changes_close_the_managers_popups()
+   Setup()
+   FCM.ToggleManager()
+   Database:SwitchTo({})
+   assert(Window.popupsClosed == 1, "a delete or folder popup stayed open across a profile switch")
+   Database:Reset()
+   assert(Window.popupsClosed == 2)
 end
 
 function T.test_picker_closing_undocks_a_manager_the_player_opened()
