@@ -20,12 +20,14 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local SIDEBAR_ROW_HEIGHT = 20
    local DOCK_GAP = 4 -- between the picker's right edge & the manager
    local STANDALONE_STRATA = "DIALOG"
+   local FRAME_NAME = "UWU_FavoriteColorsManagerFrame" -- a global name so Escape closes it (UISpecialFrames)
 
    local PRIMARY_LABELS = { standalone = "Add", docked = "Save Current" }
    local FULL_TOOLTIP = "You have " .. Store.MAX_FAVORITES
       .. " favorites, the most you can keep. Delete one to add another."
 
-   local frame, titleText, searchBox, primaryButton, counter
+   local frame, searchBox, primaryButton, counter
+   local SetTitle -- function(text), set with the frame's look (see CreateWindow)
    local sidebarBox, listBox
    local mode -- "standalone" | "docked" | nil while closed
    local selectedFilter = "all" -- "all", "unfiled" or a folder id
@@ -550,9 +552,66 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       return scrollBox
    end
 
+   -- WoW Forever's own windows (the color picker among them) have a bronze dialog border, so there the
+   -- manager is built like the picker: its border & title plate templates, and its border layout.
+   local function UsesDialogChrome()
+      local GetTemplateInfo = C_XMLUtil and C_XMLUtil.GetTemplateInfo
+      return UWU.IS_FOREVER and GetTemplateInfo ~= nil
+         and GetTemplateInfo("DialogBorderTemplate") ~= nil and GetTemplateInfo("DialogHeaderTemplate") ~= nil
+   end
+
+   local function CreateDialogChrome()
+      frame = CreateFrame("Frame", FRAME_NAME, UIParent)
+      frame.layoutType = ColorPickerFrame.layoutType -- read by the border as it's made, as the picker's is
+
+      frame.Border = CreateFrame("Frame", nil, frame, "DialogBorderTemplate")
+      if frame.Border:GetNumPoints() == 0 then
+         frame.Border:SetAllPoints()
+      end
+
+      local header = CreateFrame("Frame", nil, frame, "DialogHeaderTemplate")
+      if header:GetNumPoints() == 0 then
+         header:SetPoint("TOP", 0, 12)
+      end
+
+      local closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+      closeButton:SetPoint("TOPRIGHT", -4, -4)
+      closeButton:SetScript("OnClick", function()
+         frame:Hide()
+      end)
+
+      -- the plate sizes itself to its text
+      SetTitle = function(text)
+         if header.Setup then
+            header:Setup(text)
+         else
+            header.Text:SetText(text)
+         end
+      end
+   end
+
+   local function CreateBasicChrome()
+      frame = CreateFrame("Frame", FRAME_NAME, UIParent, "BasicFrameTemplateWithInset")
+
+      -- a long profile name is cut short before the close button
+      local titleText = frame.TitleText or frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      titleText:ClearAllPoints()
+      titleText:SetPoint("TOPLEFT", 28, -5)
+      titleText:SetPoint("TOPRIGHT", -28, -5)
+      titleText:SetJustifyH("CENTER")
+      titleText:SetWordWrap(false)
+
+      SetTitle = function(text)
+         titleText:SetText(text)
+      end
+   end
+
    local function CreateWindow()
-      -- a global name so Escape closes it (UISpecialFrames)
-      frame = CreateFrame("Frame", "UWU_FavoriteColorsManagerFrame", UIParent, "BasicFrameTemplateWithInset")
+      if UsesDialogChrome() then
+         CreateDialogChrome()
+      else
+         CreateBasicChrome()
+      end
       frame:Hide()
       frame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
       frame:SetFrameStrata(STANDALONE_STRATA)
@@ -579,14 +638,6 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
             Window.Refresh()
          end
       end)
-
-      -- "Favorite Colors (<profile>)", set by Refresh; a long profile name is cut short before the close button
-      titleText = frame.TitleText or frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-      titleText:ClearAllPoints()
-      titleText:SetPoint("TOPLEFT", 28, -5)
-      titleText:SetPoint("TOPRIGHT", -28, -5)
-      titleText:SetJustifyH("CENTER")
-      titleText:SetWordWrap(false)
 
       -- drag by the title bar
       local titleBar = CreateFrame("Frame", nil, frame)
@@ -708,7 +759,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       listBox:SetDataProvider(CreateDataProvider(Store.Filter(p, selectedFilter, GetSearchText())),
          ScrollBoxConstants.RetainScrollPosition)
 
-      titleText:SetText("Favorite Colors (" .. FCM.GetProfileName() .. ")")
+      SetTitle("Favorite Colors (" .. FCM.GetProfileName() .. ")")
       counter:SetText(#p.favorites .. " / " .. Store.MAX_FAVORITES)
       primaryButton:SetEnabled(not Store.IsFull(p))
    end
