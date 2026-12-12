@@ -152,9 +152,9 @@ UWU:RegisterModule("MobileBankingTimer", {
 
 UWU:RegisterModule("ObviousStatuses", {
    title = "Obvious Statuses",
-   desc = UWU.IS_FOREVER -- WoW Forever has no flying or Zidormi, so only the combat status is shown there
-      and "Shows whether you're in combat, plus whether your target is in range of a spell."
-      or "Shows your flight, combat and Zidormi phase (past or present) states as a stack of rectangles, plus whether your target is in range of a spell.",
+   desc = UWU.IS_FOREVER -- WoW Forever has no flying or Zidormi, so only the combat & location statuses are shown there
+      and "Shows whether you're in combat and whether you're inside or outside, plus whether your target is in range of a spell."
+      or "Shows your flight, combat, Zidormi phase (past or present) and inside/outside states as a stack of rectangles, plus whether your target is in range of a spell.",
    slashCommands = { "/os" },
    commandHelp = {
       { "/os", "Open or close the options window" },

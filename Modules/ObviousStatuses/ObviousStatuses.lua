@@ -25,7 +25,16 @@ UWU:AddModuleChunk("ObviousStatuses", function()
    -- each state's background color until another is picked (#171717)
    local DEFAULT_STATE_COLOR = { r = 0x17 / 255, g = 0x17 / 255, b = 0x17 / 255 }
    -- the states that can each have their own color, in the order they're picked in
-   local STATE_ORDER = { "Roaming", "Fighting", "Dragon", "Steady", "Present", "Past" }
+   local STATE_ORDER = { "Roaming", "Fighting", "Dragon", "Steady", "Present", "Past", "Outside", "Inside" }
+   -- the states that start with a color of their own instead of DEFAULT_STATE_COLOR
+   local STATE_DEFAULT_COLORS = {
+      Outside = { r = 0xF2 / 255, g = 0xC2 / 255, b = 0x30 / 255 }, -- sun yellow (#F2C230)
+      Inside = { r = 0x8A / 255, g = 0x4B / 255, b = 0x22 / 255 }, -- a dusky, burnt orange-brown (#8A4B22)
+   }
+
+   local function GetDefaultStateColor(stateText)
+      return STATE_DEFAULT_COLORS[stateText] or DEFAULT_STATE_COLOR
+   end
 
    local MIN_RANGE_SCALE, MAX_RANGE_SCALE = 0.5, 3
    local MIN_RANGE_CROSS_SCALE, MAX_RANGE_CROSS_SCALE = 0.5, 3
@@ -80,6 +89,14 @@ UWU:AddModuleChunk("ObviousStatuses", function()
    local MIN_FONT_SIZE, MAX_FONT_SIZE = 12, 40
    local DEFAULT_FONT_SIZE = 22
 
+   -- the outlines the text can have, as the font flags that draw them ("NONE" is no flags)
+   local FONT_OUTLINE_ORDER = { "NONE", "OUTLINE", "THICKOUTLINE" }
+   local FONT_OUTLINES = {
+      NONE = "None",
+      OUTLINE = "Thin",
+      THICKOUTLINE = "Thick",
+   }
+
    local DEFAULTS = {
       profile = {
          strata = DEFAULT_STRATA,
@@ -87,12 +104,14 @@ UWU:AddModuleChunk("ObviousStatuses", function()
          -- Quadrata TT, or the client's own where Friz Quadrata can't write its language)
          font = LSM:GetDefault("font"),
          fontSize = DEFAULT_FONT_SIZE,
+         fontOutline = "NONE", -- a key of FONT_OUTLINES
          enableCombat = true,
          enableFlight = true,
          enablePhase = true,
+         enableLocation = true, -- the Inside / Outside status
          enableRange = true, -- off hides the range indicator & its sound, but keeps its settings
          alwaysShowPhase = false, -- show "Present" in zones that have no Zidormi phase (else hide the rectangle)
-         reverse = false, -- stack the statuses top to bottom instead of bottom to top
+         reverse = false, -- stack the statuses bottom to top (or right to left) instead of top to bottom (or left to right)
          horizontal = false, -- line the statuses up side by side instead of stacking them
          separateFrames = false, -- give each status its own movable frame instead of stacking them
          hideIcons = false,
@@ -109,6 +128,8 @@ UWU:AddModuleChunk("ObviousStatuses", function()
          flightY = 0,
          phaseX = 0,
          phaseY = 76,
+         locationX = 0,
+         locationY = 152,
          stateColors = {}, -- each state's background, by state (filled in below)
          -- the range indicator (the Range tab)
          rangeSpell = "", -- the name of the spell whose range is checked (blank hides the indicator)
@@ -124,7 +145,7 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       },
    }
    for _, stateText in ipairs(STATE_ORDER) do
-      DEFAULTS.profile.stateColors[stateText] = CopyTable(DEFAULT_STATE_COLOR)
+      DEFAULTS.profile.stateColors[stateText] = CopyTable(GetDefaultStateColor(stateText))
    end
 
    local database = LibStub("AceDB-3.0"):New("ObviousStatusesDB", DEFAULTS, true)
@@ -146,25 +167,30 @@ UWU:AddModuleChunk("ObviousStatuses", function()
          db.font = DEFAULTS.profile.font
       end
       db.fontSize = Clamp(math.floor((tonumber(db.fontSize) or DEFAULT_FONT_SIZE) + 0.5), MIN_FONT_SIZE, MAX_FONT_SIZE)
+      if not FONT_OUTLINES[db.fontOutline] then
+         db.fontOutline = DEFAULTS.profile.fontOutline
+      end
       db.enableCombat = db.enableCombat ~= false
       db.enableFlight = db.enableFlight ~= false
       db.enablePhase = db.enablePhase ~= false
+      db.enableLocation = db.enableLocation ~= false
       db.enableRange = db.enableRange ~= false
       db.alwaysShowPhase = db.alwaysShowPhase == true
       db.reverse = db.reverse == true
       db.horizontal = db.horizontal == true
       db.separateFrames = db.separateFrames == true
-      for _, key in ipairs({ "combatX", "combatY", "flightX", "flightY", "phaseX", "phaseY" }) do
+      for _, key in ipairs({ "combatX", "combatY", "flightX", "flightY", "phaseX", "phaseY", "locationX", "locationY" }) do
          db[key] = tonumber(db[key]) or DEFAULTS.profile[key]
       end
       local stateColors = type(db.stateColors) == "table" and db.stateColors or {}
       db.stateColors = {}
       for _, stateText in ipairs(STATE_ORDER) do
          local color = type(stateColors[stateText]) == "table" and stateColors[stateText] or {}
+         local default = GetDefaultStateColor(stateText)
          db.stateColors[stateText] = {
-            r = Clamp(tonumber(color.r) or DEFAULT_STATE_COLOR.r, 0, 1),
-            g = Clamp(tonumber(color.g) or DEFAULT_STATE_COLOR.g, 0, 1),
-            b = Clamp(tonumber(color.b) or DEFAULT_STATE_COLOR.b, 0, 1),
+            r = Clamp(tonumber(color.r) or default.r, 0, 1),
+            g = Clamp(tonumber(color.g) or default.g, 0, 1),
+            b = Clamp(tonumber(color.b) or default.b, 0, 1),
          }
       end
       db.hideIcons = db.hideIcons == true
@@ -226,9 +252,15 @@ UWU:AddModuleChunk("ObviousStatuses", function()
    local CIRCLE_MASK = "Interface\\CharacterFrame\\TempPortraitAlphaMask"
    local ROUND_ICON_COORDS = { 0.08, 0.92, 0.08, 0.92 } -- crops a square icon's border off before it's made round
    local SKYRIDING_AURA = "Flight Style: Skyriding"
-   -- WoW Forever has no flying & no Zidormi, so only the combat status is shown there (and the options for the
-   -- other two are hidden)
+   -- WoW Forever has no flying & no Zidormi, so only the combat & location statuses are shown there (and the
+   -- options for the other two are hidden)
    local FLIGHT_AND_PHASE_SUPPORTED = not UWU.IS_FOREVER
+   -- Some spots that aren't indoors still won't let you mount (e.g. under a gazebo), so where there's a mount
+   -- journal (not on WoW Forever), "Inside" also means one of your own mounts can't be used here
+   local MOUNT_JOURNAL_SUPPORTED = C_MountJournal ~= nil and C_MountJournal.GetMountUsabilityByID ~= nil
+   -- the kinds of mount (mountTypeID) that can be ridden almost anywhere you can mount: ground, flying, Skyriding,
+   -- and flying mounts that can also Skyride (others, like the Qiraji Battle Tanks, only work in a few places)
+   local EVERYDAY_MOUNT_TYPES = { [230] = true, [248] = true, [402] = true, [424] = true }
 
    -- Zones where Zidormi can send you to the past, keyed by uiMapID. Zidormi has no API, so a zone is "in the
    -- past" when either of these is true (set whichever one the zone allows):
@@ -238,10 +270,14 @@ UWU:AddModuleChunk("ObviousStatuses", function()
    --    [<uiMapID>] = { pastAura = <name or spell ID>, pastArtID = <art ID> },
    local PHASE_ZONES = {}
 
-   -- The icon for each state of the combat & phase rectangles. `coords` crops the texture, `color` tints it
-   -- (a white texture takes the color well, so those are desaturated first), and `round` crops a square icon's
-   -- border off and makes it round. The flight rectangle uses the Skyriding aura's own icon instead.
+   -- The icon for each state of the combat, phase & location rectangles. `coords` crops the texture, `color` tints
+   -- it (a white texture takes the color well, so those are desaturated first), `round` crops a square icon's
+   -- border off and makes it round, and `fallback` stands in if the texture can't be loaded on this client. The
+   -- flight rectangle uses the Skyriding aura's own icon instead.
    local ICONS = {
+      -- a glowing pearl, as the sun (a file ID), or Inner Fire's blazing orb on a client without it
+      Outside = { texture = 134123, fallback = "Interface\\Icons\\Spell_Holy_InnerFire", round = true },
+      Inside = { texture = "Interface\\Icons\\INV_Misc_Rune_01", round = true }, -- the Hearthstone: home
       -- crossed swords, cropped to the swords (the texture has a lot of empty space around them)
       Fighting = { texture = "Interface\\CharacterFrame\\UI-StateIcon", coords = { 0.56, 0.92, 0.06, 0.43 } },
       Roaming = { texture = 132540, round = true }, -- a file ID
@@ -374,8 +410,22 @@ UWU:AddModuleChunk("ObviousStatuses", function()
 
    -- Each status's own frame, used instead of the stack while "Separate" is on. The rectangles move
    -- between the two, and the stack's `frame` stays around for the events.
-   local STATUS_ORDER = { "combat", "flight", "phase" } -- the same order as `rectangles`
-   local STATUS_TITLES = { combat = "Combat", flight = "Flight", phase = "Phase" }
+   local STATUS_ORDER = { "combat", "location", "flight", "phase" } -- the same order as `rectangles`
+   local STATUS_TITLES = { combat = "Combat", flight = "Flight", phase = "Phase", location = "Location" }
+   -- the statuses this client can show (see FLIGHT_AND_PHASE_SUPPORTED)
+   local STATUS_SUPPORTED = {
+      combat = true,
+      flight = FLIGHT_AND_PHASE_SUPPORTED,
+      phase = FLIGHT_AND_PHASE_SUPPORTED,
+      location = true,
+   }
+   local SUPPORTED_STATUS_ORDER, SUPPORTED_STATUS_TITLES = {}, {}
+   for _, key in ipairs(STATUS_ORDER) do
+      if STATUS_SUPPORTED[key] then
+         table.insert(SUPPORTED_STATUS_ORDER, key)
+         SUPPORTED_STATUS_TITLES[key] = STATUS_TITLES[key]
+      end
+   end
    local separateFrames = {}
    for i, key in ipairs(STATUS_ORDER) do
       separateFrames[i] = CreatePaperFrame("UWUObviousStatuses" .. STATUS_TITLES[key] .. "Frame", UIParent)
@@ -390,9 +440,8 @@ UWU:AddModuleChunk("ObviousStatuses", function()
 
    ApplyStatusesStrata()
 
-   -- with only the combat status (WoW Forever), there's nothing to put on separate frames
    local function IsSeparate()
-      return FLIGHT_AND_PHASE_SUPPORTED and db.separateFrames
+      return db.separateFrames
    end
 
    local function CreateRectangle(texts)
@@ -412,11 +461,12 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       return rectangle
    end
 
-   -- bottom to top
+   -- top to bottom (or left to right), unless reversed
    local combat = CreateRectangle({ "Fighting", "Roaming" })
+   local location = CreateRectangle({ "Outside", "Inside" })
    local flight = CreateRectangle({ "Dragon", "Steady" })
    local phase = CreateRectangle({ "Past", "Present" })
-   local rectangles = { combat, flight, phase }
+   local rectangles = { combat, location, flight, phase }
 
    -- the sizes that follow from the font (see ApplyFont), and the rectangles' width (see ApplySize)
    local maxTextWidth, textHeight, iconSize, rectangleHeight, backgroundRadius = 0, 0, 0, 0, 0
@@ -429,14 +479,14 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       end
    end
 
-   -- Sets the text's font & size (from the States tab), then measures it: every rectangle is as wide as the widest
+   -- Sets the text's font, size & outline (from the States tab), then measures it: every rectangle is as wide as the widest
    -- text of any of them, so a status changing never changes the size. The rectangles' height, and so how round
    -- everything is, follows from the text's.
    local function ApplyFont()
       maxTextWidth, textHeight = 0, 0
       for _, rectangle in ipairs(rectangles) do
          local label = rectangle.label
-         label:SetFont(LSM:Fetch("font", db.font), db.fontSize, "")
+         label:SetFont(LSM:Fetch("font", db.font), db.fontSize, db.fontOutline == "NONE" and "" or db.fontOutline)
          for _, text in ipairs(rectangle.texts) do
             label:SetText(text)
             maxTextWidth = math.max(maxTextWidth, label:GetStringWidth())
@@ -491,13 +541,15 @@ UWU:AddModuleChunk("ObviousStatuses", function()
          rectangle.label:SetPoint("LEFT", textLeft, 0)
       end
 
-      frame:SetSize(GetBackgroundSize(FLIGHT_AND_PHASE_SUPPORTED and #rectangles or 1))
+      frame:SetSize(GetBackgroundSize(#SUPPORTED_STATUS_ORDER))
    end
 
    local state = {
       inCombat = InCombatLockdown(),
       skyriding = false,
       phase = nil, -- "Past", "Present", or nil when this zone has no phase
+      indoors = false, -- the game's own indoor flag (the one that stops you mounting), not just "under a roof"
+      mountBlocked = false, -- your mounts can't be used here, though it isn't indoors (see MOUNT_JOURNAL_SUPPORTED)
       mapOpen = false, -- the world map is showing
    }
 
@@ -513,9 +565,9 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       end
    end
 
-   -- The visible rectangles stack up from the bottom (or line up from the left, if horizontal) with no gaps,
-   -- combat first, so hiding one shrinks the stack toward that edge. Reversed, it's the mirror image: they hang
-   -- from the top (or line up from the right), combat first, and shrink toward that edge instead.
+   -- The visible rectangles hang from the top (or line up from the left, if horizontal) with no gaps, combat
+   -- first, so hiding one shrinks the stack toward that edge. Reversed, it's the mirror image: they stack up from
+   -- the bottom (or line up from the right), combat first, and shrink toward that edge instead.
    local function Layout(visible)
       -- each visible status sits on its own frame, just like a stack of one
       if IsSeparate() then
@@ -536,7 +588,7 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       if db.horizontal then
          anchor, direction = db.reverse and "RIGHT" or "LEFT", db.reverse and -1 or 1
       else
-         anchor, direction = db.reverse and "TOP" or "BOTTOM", db.reverse and -1 or 1
+         anchor, direction = db.reverse and "BOTTOM" or "TOP", db.reverse and 1 or -1
       end
 
       background:ClearAllPoints()
@@ -578,7 +630,10 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       local size = iconSize + (icon.extraSize or 0)
       rectangle.icon:SetSize(size, size)
       rectangle.icon:SetShown(not db.hideIcons)
-      rectangle.icon:SetTexture(icon.texture)
+      -- SetTexture says false when the file can't be loaded (only a plain false: nothing else means it failed)
+      if rectangle.icon:SetTexture(icon.texture) == false and icon.fallback then
+         rectangle.icon:SetTexture(icon.fallback)
+      end
       rectangle.icon:SetTexCoord(unpack(coords))
       rectangle.icon:SetDesaturated(icon.desaturated == true)
       rectangle.icon:SetVertexColor(color[1], color[2], color[3])
@@ -608,9 +663,15 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       SetIcon(flight, { texture = state.flightIcon or FLIGHT_FALLBACK_ICON, round = true })
       SetBackgroundColor(flight, flightText)
 
+      local locationText = (state.indoors or state.mountBlocked) and "Inside" or "Outside"
+      location.label:SetText(locationText)
+      SetIcon(location, ICONS[locationText])
+      SetBackgroundColor(location, locationText)
+
       local shown = not IsHiddenByMap()
-      Layout({
+      Layout({ -- in the same order as `rectangles`
          shown and db.enableCombat,
+         shown and db.enableLocation,
          shown and FLIGHT_AND_PHASE_SUPPORTED and db.enableFlight and not (state.inCombat and db.hideFlightInCombat),
          shown and FLIGHT_AND_PHASE_SUPPORTED and db.enablePhase and state.phase ~= nil
             and not (state.inCombat and db.hidePhaseInCombat),
@@ -672,8 +733,87 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       return database.global.flightIcon or C_Spell.GetSpellTexture(SKYRIDING_AURA) or (steady and steady.icon)
    end
 
+   local function IsPlayerIndoors()
+      return IsIndoors() == true -- always a boolean, so it can be compared with the last one
+   end
+
+   -- The mount whose usability says whether you can mount here: a favorite if you have one, else any other
+   -- everyday mount you can ride. It's picked once (the journal is long), and again after a loading screen or a
+   -- new mount. nil: not picked yet; false: you have none.
+   local everydayMountID
+   local function GetEverydayMount()
+      if everydayMountID == nil then
+         everydayMountID = false
+         local faction = ({ Horde = 0, Alliance = 1 })[UnitFactionGroup("player")]
+         for _, mountID in ipairs(C_MountJournal.GetMountIDs()) do
+            local _, _, _, _, _, _, isFavorite, isFactionSpecific, mountFaction, shouldHideOnChar, isCollected =
+               C_MountJournal.GetMountInfoByID(mountID)
+            if isCollected and not shouldHideOnChar and not (isFactionSpecific and mountFaction ~= faction)
+               and EVERYDAY_MOUNT_TYPES[select(5, C_MountJournal.GetMountInfoExtraByID(mountID))] then
+               everydayMountID = everydayMountID or mountID
+               if isFavorite then
+                  everydayMountID = mountID
+                  break
+               end
+            end
+         end
+      end
+      return everydayMountID or nil
+   end
+
+   -- Updates state.indoors & state.mountBlocked, and says whether either changed. Mounting is also blocked in
+   -- combat & in a vehicle, for reasons that have nothing to do with the place, so the last answer is kept until
+   -- they're over. While you're mounted, you plainly can mount here.
+   local function CheckLocation()
+      local indoors = IsPlayerIndoors()
+      local mountBlocked = state.mountBlocked
+      if indoors or not MOUNT_JOURNAL_SUPPORTED or IsMounted() then
+         mountBlocked = false -- indoors already says it all
+      elseif not (InCombatLockdown() or (UnitInVehicle and UnitInVehicle("player"))) then
+         local mountID = GetEverydayMount()
+         mountBlocked = mountID ~= nil and not C_MountJournal.GetMountUsabilityByID(mountID, true)
+      end
+
+      local changed = indoors ~= state.indoors or mountBlocked ~= state.mountBlocked
+      state.indoors, state.mountBlocked = indoors, mountBlocked
+      return changed
+   end
+
+   -- Walking through a doorway, or under a roof that stops you mounting, often fires no zone event, but it changes
+   -- what can be used, so the location is checked again whenever that changes (no timer needed). Some of these
+   -- events don't exist on every client, so they're only registered where they do.
+   local LOCATION_EVENTS = {
+      "MOUNT_JOURNAL_USABILITY_CHANGED", -- the mounts' usability (retail)
+      "SPELL_UPDATE_USABLE", -- any spell's usability (indoors-only & outdoors-only spells, on every client)
+      "PLAYER_MOUNT_DISPLAY_CHANGED", -- mounting & dismounting
+      "PLAYER_REGEN_ENABLED", -- leaving combat
+      "PLAYER_ENTERING_WORLD", -- a loading screen (the mount is picked again)
+      "NEW_MOUNT_ADDED", -- (the mount is picked again)
+   }
+   local locationFrame = CreateFrame("Frame")
+   locationFrame:SetScript("OnEvent", function(_, event)
+      if event == "PLAYER_ENTERING_WORLD" or event == "NEW_MOUNT_ADDED" then
+         everydayMountID = nil
+      end
+      if CheckLocation() then
+         Refresh()
+      end
+   end)
+
+   local function UpdateLocation()
+      locationFrame:UnregisterAllEvents()
+      if db.enableLocation then
+         for _, event in ipairs(LOCATION_EVENTS) do
+            pcall(locationFrame.RegisterEvent, locationFrame, event)
+         end
+         pcall(locationFrame.RegisterUnitEvent, locationFrame, "UNIT_EXITED_VEHICLE", "player")
+      end
+      CheckLocation()
+   end
+
    local function UpdateAll()
       state.inCombat = InCombatLockdown()
+      UpdateLocation()
       if FLIGHT_AND_PHASE_SUPPORTED then
          local aura = C_UnitAuras.GetAuraDataBySpellName("player", SKYRIDING_AURA)
          state.skyriding = aura ~= nil
@@ -1260,8 +1400,8 @@ UWU:AddModuleChunk("ObviousStatuses", function()
             name = "Status",
             desc = "Which status's frame these options move.",
             type = "select",
-            values = STATUS_TITLES,
-            sorting = STATUS_ORDER,
+            values = SUPPORTED_STATUS_TITLES,
+            sorting = SUPPORTED_STATUS_ORDER,
             hidden = HideWithoutSeparateFrames,
             get = function()
                return positionedStatus
@@ -1344,7 +1484,7 @@ UWU:AddModuleChunk("ObviousStatuses", function()
    local HALF_WIDTH_INPUT_WIDGET = "UWU-HalfWidth-EditBox"
    local HALF_WIDTH_SELECT_WIDGET = "UWU-HalfWidth-Dropdown"
    local HALF_WIDTH_TOGGLE_WIDGET = "UWU-HalfWidth-CheckBox"
-   local QUARTER_WIDTH_TOGGLE_WIDGET = "UWU-QuarterWidth-CheckBox"
+   local FIFTH_WIDTH_TOGGLE_WIDGET = "UWU-FifthWidth-CheckBox"
    local THIRD_WIDTH_TOGGLE_WIDGET = "UWU-ThirdWidth-CheckBox"
    local HALF_WIDTH_COLOR_WIDGET = "UWU-HalfWidth-ColorPicker"
 
@@ -1368,7 +1508,10 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       RegisterRelativeWidthWidget(HALF_WIDTH_INPUT_WIDGET, "EditBox", 0.5)
       RegisterRelativeWidthWidget(HALF_WIDTH_SELECT_WIDGET, "Dropdown", 0.5)
       RegisterRelativeWidthWidget(HALF_WIDTH_TOGGLE_WIDGET, "CheckBox", 0.5)
-      RegisterRelativeWidthWidget(QUARTER_WIDTH_TOGGLE_WIDGET, "CheckBox", 0.25)
+      -- 5 exact fifths often round past the row (0.2 isn't exact), wrapping the last onto a row of its own at some
+      -- widths but not others; the scrollbar coming & going then changes the width, and the tab lays itself out
+      -- again every frame, slowing the game down
+      RegisterRelativeWidthWidget(FIFTH_WIDTH_TOGGLE_WIDGET, "CheckBox", 0.199)
       RegisterRelativeWidthWidget(THIRD_WIDTH_TOGGLE_WIDGET, "CheckBox", 0.33) -- 3 exact thirds could round past the row
       RegisterRelativeWidthWidget(HALF_WIDTH_COLOR_WIDGET, "ColorPicker", 0.5)
    end
@@ -1635,8 +1778,7 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       return option
    end
 
-   -- hides an option for the flight or phase status, or for arranging several statuses, where only the combat
-   -- status exists (WoW Forever)
+   -- hides an option for the flight or phase status where they don't exist (WoW Forever)
    local function FlightAndPhaseOnly(option)
       option.hidden = not FLIGHT_AND_PHASE_SUPPORTED
       return option
@@ -1652,11 +1794,11 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       return option
    end
 
-   -- one of the row of four checkboxes that turn a feature on or off
+   -- one of the row of five checkboxes that turn a feature on or off
    local function EnableCheckbox(order, name, desc, key)
       local option = Checkbox(order, name, desc, key)
       option.width = nil
-      option.dialogControl = QUARTER_WIDTH_TOGGLE_WIDGET
+      option.dialogControl = FIFTH_WIDTH_TOGGLE_WIDGET
       return option
    end
 
@@ -1719,13 +1861,21 @@ UWU:AddModuleChunk("ObviousStatuses", function()
                   "Show the Past / Present status.",
                   "enablePhase"
                )),
+               enableLocation = EnableCheckbox(
+                  0.035,
+                  "Location",
+                  "Show the Inside / Outside status. \"Inside\" means the game won't let you mount here: it's "
+                     .. "indoors, or (outside of WoW Forever) somewhere else that stops your mounts, like under a "
+                     .. "gazebo. It isn't checked in combat or a vehicle, which stop mounting anywhere.",
+                  "enableLocation"
+               ),
                enableRange = {
                   order = 0.04,
                   name = "Range",
                   desc = "Show the range indicator and play its sound. While this is off, the Range tab can still "
                      .. "be changed, but its settings have no effect.",
                   type = "toggle",
-                  dialogControl = QUARTER_WIDTH_TOGGLE_WIDGET,
+                  dialogControl = FIFTH_WIDTH_TOGGLE_WIDGET,
                   get = function()
                      return db.enableRange
                   end,
@@ -1734,28 +1884,28 @@ UWU:AddModuleChunk("ObviousStatuses", function()
                      UpdateRangeShown()
                   end,
                },
-               layoutLabel = FlightAndPhaseOnly(GroupLabel(0.05, "Layout")),
-               separateFrames = FlightAndPhaseOnly(LayoutCheckbox(
+               layoutLabel = GroupLabel(0.05, "Layout"),
+               separateFrames = LayoutCheckbox(
                   0.06,
                   "Separate",
                   "Give each status its own frame, which you can hold Shift and drag anywhere (or position on the "
                      .. "Positioning tab), instead of stacking them. They look & behave the same either way.",
                   "separateFrames"
-               )),
-               reverse = FlightAndPhaseOnly(StackedOnly(LayoutCheckbox(
+               ),
+               reverse = StackedOnly(LayoutCheckbox(
                   0.07,
                   "Reverse",
-                  "Reverse the order of the statuses. Normally combat is at the bottom (or the left, if "
-                     .. "Horizontal) & phase is at the top (or the right); reversed, it's the other way around.",
+                  "Reverse the order of the statuses. Normally combat is at the top (or the left, if "
+                     .. "Horizontal) & phase is at the bottom (or the right); reversed, it's the other way around.",
                   "reverse"
-               ))),
-               horizontal = FlightAndPhaseOnly(StackedOnly(LayoutCheckbox(
+               )),
+               horizontal = StackedOnly(LayoutCheckbox(
                   0.08,
                   "Horizontal",
                   "Line the statuses up side by side, combat on the left, instead of stacking them. "
                      .. "Works with Reverse.",
                   "horizontal"
-               ))),
+               )),
                font = {
                   order = 0.0802,
                   name = "Font",
@@ -1790,6 +1940,22 @@ UWU:AddModuleChunk("ObviousStatuses", function()
                      Refresh()
                   end,
                },
+               fontOutline = {
+                  order = 0.0804,
+                  name = "Outline",
+                  desc = "An outline around the statuses' text, to help it stand out against light backgrounds.",
+                  type = "select",
+                  values = FONT_OUTLINES,
+                  sorting = FONT_OUTLINE_ORDER,
+                  get = function()
+                     return db.fontOutline
+                  end,
+                  set = function(_, value)
+                     db.fontOutline = value
+                     ApplyFont()
+                     Refresh()
+                  end,
+               },
                colorsLabel = GroupLabel(0.081, "Colors"),
                roamingColor = StateColor(0.082, "Roaming", "Combat"),
                fightingColor = StateColor(0.083, "Fighting", "Combat"),
@@ -1797,6 +1963,8 @@ UWU:AddModuleChunk("ObviousStatuses", function()
                steadyColor = FlightAndPhaseOnly(StateColor(0.085, "Steady", "Flight")),
                presentColor = FlightAndPhaseOnly(StateColor(0.086, "Present", "Phase")),
                pastColor = FlightAndPhaseOnly(StateColor(0.087, "Past", "Phase")),
+               outsideColor = StateColor(0.088, "Outside", "Location"),
+               insideColor = StateColor(0.089, "Inside", "Location"),
                visibilityLabel = GroupLabel(0.09, "Visibility"),
                alwaysShowPhase = FlightAndPhaseOnly(Checkbox(
                   1,
@@ -1888,7 +2056,8 @@ UWU:AddModuleChunk("ObviousStatuses", function()
    local function PrintDebug()
       local mapID = C_Map.GetBestMapForUnit("player")
       print(PREFIX .. "uiMapID: " .. tostring(mapID) .. ", map art ID: "
-         .. tostring(mapID and C_Map.GetMapArtID(mapID)) .. ", phase: " .. tostring(state.phase))
+         .. tostring(mapID and C_Map.GetMapArtID(mapID)) .. ", phase: " .. tostring(state.phase)
+         .. ", indoors: " .. tostring(state.indoors) .. ", mount blocked: " .. tostring(state.mountBlocked))
       print(PREFIX .. "Your buffs (name, spell ID):")
       local index = 1
       local aura = C_UnitAuras.GetAuraDataByIndex("player", index, "HELPFUL")
