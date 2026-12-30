@@ -6,7 +6,6 @@ UWU:AddModuleChunk("CombatInterfaceManager", function()
    --## ALL REQUIRED IMPORTS
    --## ===============================================================================================
    -- Libs / Packages
-   local dialog = LibStub("AceConfigDialog-3.0")
    local CombatInterfaceManager = LibStub("AceAddon-3.0"):GetAddon("CombatInterfaceManager")
 
    --## ===============================================================================================
@@ -27,11 +26,7 @@ UWU:AddModuleChunk("CombatInterfaceManager", function()
    end
 
    function Utils:HandleConfigOptionsDisplay()
-      if dialog.OpenFrames["CombatInterfaceManager"] then
-         dialog:Close("CombatInterfaceManager")
-      else
-         dialog:Open("CombatInterfaceManager")
-      end
+      UWU:ToggleSettings("CombatInterfaceManager")
    end
 
    --## --------------------------------------------------------------------------

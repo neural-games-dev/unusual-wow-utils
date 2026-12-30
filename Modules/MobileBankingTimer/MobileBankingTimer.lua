@@ -2,8 +2,6 @@
 local _, UWU = ...
 
 UWU:AddModuleChunk("MobileBankingTimer", function()
-   local APP_NAME = "MobileBankingTimer"
-
    local MOBILE_BANKING_SPELL_ID = 83958
    local CHEST_DURATION = 5 * 60 -- how long the summoned guild chest stays, in seconds
    local TEST_DURATION = 10
@@ -153,7 +151,7 @@ UWU:AddModuleChunk("MobileBankingTimer", function()
          frame:Show()
       end
       Refresh()
-      LibStub("AceConfigRegistry-3.0"):NotifyChange(APP_NAME) -- refresh the Preview checkbox if it's open
+      UWU:NotifyOptionsChange() -- refresh the Preview checkbox if it's open
    end
 
    --## Position ---------------------------------------------------------------
@@ -166,7 +164,7 @@ UWU:AddModuleChunk("MobileBankingTimer", function()
       frame:StopMovingOrSizing()
       db.x, db.y = x, y
       ApplyPosition()
-      LibStub("AceConfigRegistry-3.0"):NotifyChange(APP_NAME) -- refresh the offsets if they're open
+      UWU:NotifyOptionsChange() -- refresh the offsets if they're open
    end
 
    local function ResetPosition()
@@ -405,16 +403,14 @@ UWU:AddModuleChunk("MobileBankingTimer", function()
       ValidateSettings()
       ApplyPosition()
       ApplyStyle()
-      LibStub("AceConfigRegistry-3.0"):NotifyChange(APP_NAME)
+      UWU:NotifyOptionsChange()
    end
 
    database.RegisterCallback(frame, "OnProfileChanged", OnProfileChanged)
    database.RegisterCallback(frame, "OnProfileCopied", OnProfileChanged)
    database.RegisterCallback(frame, "OnProfileReset", OnProfileChanged)
 
-   LibStub("AceConfig-3.0"):RegisterOptionsTable(APP_NAME, options)
-   local aceConfigDialog = LibStub("AceConfigDialog-3.0")
-   aceConfigDialog:SetDefaultSize(APP_NAME, 440, 520)
+   UWU:RegisterModuleOptions("MobileBankingTimer", options)
 
    local PREFIX = "|cFF00FF00Mobile Banking Timer:|r "
 
@@ -426,11 +422,7 @@ UWU:AddModuleChunk("MobileBankingTimer", function()
          local command = string.lower(strtrim(msg or ""))
 
          if command == "" then
-            if aceConfigDialog.OpenFrames[APP_NAME] then
-               aceConfigDialog:Close(APP_NAME)
-            else
-               aceConfigDialog:Open(APP_NAME)
-            end
+            UWU:ToggleSettings("MobileBankingTimer")
          elseif command == "move" then
             SetPreview(not previewing)
          elseif command == "test" then

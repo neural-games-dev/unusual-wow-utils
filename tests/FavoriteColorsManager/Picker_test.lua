@@ -23,23 +23,22 @@ end
 local Store, FCM, Window, Picker
 
 local function Setup()
-   local UWU = {
-      modules = { FavoriteColorsManager = {} },
-      AddModuleChunk = function(_, _, chunk)
-         chunk()
-      end,
-   }
-
    -- the options window: Open shows it (reusing its frame), its frame hides when it closes
-   OptionsDialog = { OpenFrames = {}, opened = 0 }
+   OptionsDialog = { OpenFrames = {}, opened = 0, selectCount = 0 }
    function OptionsDialog.SetDefaultSize() end
-   function OptionsDialog:SelectGroup(appName, group)
+   function OptionsDialog:SelectGroup(_, group, subGroup)
+      self.selectCount = self.selectCount + 1
       self.selected = group
+      self.subSelected = subGroup
    end
    function OptionsDialog:Open(appName)
       self.opened = self.opened + 1
       self.optionsFrame = self.optionsFrame or FakeScripts({})
       self.OpenFrames[appName] = { frame = self.optionsFrame }
+   end
+   function OptionsDialog:Close(appName)
+      self.OpenFrames[appName] = nil
+      self.optionsFrame:Fire("OnHide")
    end
    function OptionsDialog:CloseOptions()
       for appName in pairs(self.OpenFrames) do
@@ -47,6 +46,37 @@ local function Setup()
       end
       self.optionsFrame:Fire("OnHide")
    end
+
+   local UWU = {
+      modules = { FavoriteColorsManager = {} },
+      AddModuleChunk = function(_, _, chunk)
+         chunk()
+      end,
+      RegisterModuleOptions = function(_, _, moduleOptions)
+         OptionsDialog.options = moduleOptions
+      end,
+      NotifyOptionsChange = function() end,
+      GetOptionsFrameWidget = function()
+         return OptionsDialog.OpenFrames.UnusualWowUtils
+      end,
+      IsOptionsOpen = function()
+         return OptionsDialog.OpenFrames.UnusualWowUtils ~= nil
+      end,
+      OpenSettings = function(_, moduleKey, ...)
+         local isOpen = OptionsDialog.OpenFrames.UnusualWowUtils ~= nil
+         OptionsDialog:SelectGroup("UnusualWowUtils", moduleKey, ...)
+         if not isOpen then
+            OptionsDialog:Open("UnusualWowUtils")
+         end
+      end,
+      ToggleSettings = function(self, moduleKey, ...)
+         if OptionsDialog.OpenFrames.UnusualWowUtils and OptionsDialog.selected == moduleKey and select("#", ...) == 0 then
+            OptionsDialog:Close("UnusualWowUtils")
+         else
+            self:OpenSettings(moduleKey, ...)
+         end
+      end,
+   }
 
    -- AceDB: switching swaps the profile table, a reset wipes the current one in place; then it fires the event
    local profile = { openWithPicker = true }
@@ -317,7 +347,8 @@ function T.test_options_button_opens_options_and_pauses_click_away_until_closed(
    OpenAceColorOption() -- docked
    Window.onOptionsClick()
    Window.onOptionsClick() -- a second click while it's open pauses only once
-   assert(OptionsDialog.opened == 2 and Window.pauses == 1)
+   assert(OptionsDialog.opened == 1 and OptionsDialog.selectCount == 2 and Window.pauses == 1)
+   assert(OptionsDialog.selected == "FavoriteColorsManager")
    assert(Picker:IsShown() and Window.IsShown())
    OptionsDialog:CloseOptions()
    assert(Window.pauses == 0)
@@ -338,9 +369,10 @@ function T.test_help_command_opens_the_help_tab()
    print = realPrint
    SlashCmdList.UWUFAVORITECOLORSMANAGER(" HELP ")
    assert(OptionsDialog.options.args.help.type == "group")
-   assert(OptionsDialog.opened == 1 and OptionsDialog.selected == "help")
+   assert(OptionsDialog.opened == 1 and OptionsDialog.selected == "FavoriteColorsManager" and OptionsDialog.subSelected == "help")
    SlashCmdList.UWUFAVORITECOLORSMANAGER("help") -- opens it again, never toggles it closed
-   assert(OptionsDialog.opened == 2 and OptionsDialog.selected == "help")
+   assert(OptionsDialog.selectCount == 2 and OptionsDialog.OpenFrames.UnusualWowUtils ~= nil)
+   assert(OptionsDialog.selected == "FavoriteColorsManager" and OptionsDialog.subSelected == "help")
 end
 
 function T.test_profile_name_for_the_title()

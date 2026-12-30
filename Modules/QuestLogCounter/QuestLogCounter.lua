@@ -422,7 +422,6 @@ UWU:AddModuleChunk("QuestLogCounter", function()
    --## ==========================================================================
    --## SETTINGS WINDOW (/qlc, the /uwu cog & Options > AddOns)
    --## ==========================================================================
-   local APP_NAME = "Quest Log Counter"
 
    -- a dropdown's values ({ key = label }) from a table of presets
    local function LabelsOf(presets)
@@ -585,10 +584,7 @@ UWU:AddModuleChunk("QuestLogCounter", function()
       },
    }
 
-   LibStub("AceConfig-3.0"):RegisterOptionsTable(APP_NAME, options)
-   local aceConfigDialog = LibStub("AceConfigDialog-3.0")
-   -- one dropdown wide; tall enough for the Style tab's 3 rows of dropdowns
-   aceConfigDialog:SetDefaultSize(APP_NAME, 280, 280)
+   UWU:RegisterModuleOptions("QuestLogCounter", options)
    -- its page under Unusual WoW Utils in Options > AddOns (Positioning & Style as tabs)
    -- is added by Core.lua (see ShowAvailableModules)
 
@@ -597,11 +593,7 @@ UWU:AddModuleChunk("QuestLogCounter", function()
       local command = string.lower(strtrim(msg or ""))
 
       if command == "" then
-         if aceConfigDialog.OpenFrames[APP_NAME] then
-            aceConfigDialog:Close(APP_NAME)
-         else
-            aceConfigDialog:Open(APP_NAME)
-         end
+         UWU:ToggleSettings("QuestLogCounter")
       elseif command == "show" then
          SetFrameShown(true)
       elseif command == "hide" then

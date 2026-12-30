@@ -6,7 +6,6 @@ UWU:AddModuleChunk("CooldownBarGlobal", function()
    local CooldownBarGlobal = LibStub("AceAddon-3.0"):NewAddon("CooldownBarGlobal", "AceEvent-3.0")
 
    -- Lib stubs
-   local aceConfigDialog = LibStub("AceConfigDialog-3.0")
    local media = LibStub("LibSharedMedia-3.0")
 
    -- Defaults for CooldownBarGlobalDB
@@ -468,10 +467,9 @@ UWU:AddModuleChunk("CooldownBarGlobal", function()
       self.db.RegisterCallback(self, "OnProfileReset", "OnProfileChanged")
 
       -- And register the options
-      LibStub("AceConfig-3.0"):RegisterOptionsTable("Cooldown Bar Global", options);
+      UWU:RegisterModuleOptions("CooldownBarGlobal", options)
 
-      -- /cbg just toggles the config window (AceConfig's own slash handler would
-      -- expose the option groups, e.g. "general" & "profile", as subcommands)
+      -- /cbg just toggles the config tab
       SLASH_COOLDOWNBARGLOBAL1 = "/cbg"
       SlashCmdList["COOLDOWNBARGLOBAL"] = function(msg)
          local command = string.lower(strtrim(msg or ""))
@@ -479,7 +477,7 @@ UWU:AddModuleChunk("CooldownBarGlobal", function()
          if command == "move" then
             SetMoveMode(not moveMode)
             -- keep the 'Move' mode checkbox in sync if the options are open
-            LibStub("AceConfigRegistry-3.0"):NotifyChange("Cooldown Bar Global")
+            UWU:NotifyOptionsChange()
             print("|cFF00FF00Cooldown Bar Global:|r 'Move' mode is now " .. (moveMode and "on" or "off") .. ".")
             return
          elseif command ~= "" then
@@ -487,11 +485,7 @@ UWU:AddModuleChunk("CooldownBarGlobal", function()
             return
          end
 
-         if aceConfigDialog.OpenFrames["Cooldown Bar Global"] then
-            aceConfigDialog:Close("Cooldown Bar Global")
-         else
-            aceConfigDialog:Open("Cooldown Bar Global")
-         end
+         UWU:ToggleSettings("CooldownBarGlobal")
       end
 
       -- its page under Unusual WoW Utils in Options > AddOns (General, Positioning & Profiles as tabs)

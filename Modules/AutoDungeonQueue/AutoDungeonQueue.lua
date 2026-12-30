@@ -197,7 +197,6 @@ UWU:AddModuleChunk("AutoDungeonQueue", function()
       },
    }
 
-   local OPTIONS_APP = "AutoDungeonQueue"
    local DUNGEONS_CATEGORY = 2 -- Looking for Group's "Dungeons" category
 
    -- true while ADQ makes its own listing, which isn't saved as the last listing made in the window
@@ -317,12 +316,7 @@ UWU:AddModuleChunk("AutoDungeonQueue", function()
    end
 
    function forever.ToggleWindow()
-      local dialog = LibStub("AceConfigDialog-3.0")
-      if dialog.OpenFrames[OPTIONS_APP] then
-         dialog:Close(OPTIONS_APP)
-      else
-         dialog:Open(OPTIONS_APP)
-      end
+      UWU:ToggleSettings("AutoDungeonQueue")
    end
 
    -- Create Listing's role check boxes set the roles through SetRoles, so they're saved from there. Unchanged
@@ -360,7 +354,7 @@ UWU:AddModuleChunk("AutoDungeonQueue", function()
 
       if #activityIDs > 0 then
          AutoDungeonQueueDB.lastActivityIDs = activityIDs
-         LibStub("AceConfigRegistry-3.0"):NotifyChange(OPTIONS_APP) -- refresh the list on the options page
+         UWU:NotifyOptionsChange() -- refresh the list on the options page
       end
    end
 
@@ -440,15 +434,50 @@ UWU:AddModuleChunk("AutoDungeonQueue", function()
                desc = "Set the List/Delist & Clear Saved Roles keybinds.",
                type = "execute",
                func = function()
-                  LibStub("AceConfigDialog-3.0"):Close(OPTIONS_APP)
                   UWU.modules.AutoDungeonQueue.openKeyBindings()
                end,
             },
          },
       }
 
-      LibStub("AceConfig-3.0"):RegisterOptionsTable(OPTIONS_APP, options)
-      LibStub("AceConfigDialog-3.0"):SetDefaultSize(OPTIONS_APP, 420, 360)
+      UWU:RegisterModuleOptions("AutoDungeonQueue", options)
+   end
+
+   local function RegisterRetailOptions()
+      local options = {
+         type = "group",
+         name = "UwU: Auto Dungeon Queue",
+         args = {
+            intro = {
+               order = 1,
+               name = "Quickly join or leave the random dungeon queue with your saved roles via keybind or "
+                  .. "/adq join (and /adq leave). Use /adq to open the Dungeon Finder.\n ",
+               type = "description",
+               fontSize = "medium",
+               width = "full",
+            },
+            openFinder = {
+               order = 2,
+               name = "Open Dungeon Finder",
+               desc = "Open or close the Dungeon Finder window.",
+               type = "execute",
+               func = function()
+                  retail.ToggleWindow()
+               end,
+            },
+            keybinds = {
+               order = 3,
+               name = "Key Bindings",
+               desc = "Set the Join/Leave Queue & Clear Saved Roles keybinds.",
+               type = "execute",
+               func = function()
+                  UWU.modules.AutoDungeonQueue.openKeyBindings()
+               end,
+            },
+         },
+      }
+
+      UWU:RegisterModuleOptions("AutoDungeonQueue", options)
    end
 
    --## ==========================================================================
@@ -619,5 +648,7 @@ UWU:AddModuleChunk("AutoDungeonQueue", function()
 
    if UWU.IS_FOREVER then
       RegisterForeverOptions()
+   else
+      RegisterRetailOptions()
    end
 end)

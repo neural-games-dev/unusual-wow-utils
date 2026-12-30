@@ -31,7 +31,7 @@ Quickly enter dungeon queues at the press of a keybind or with a slash command. 
 On WoW Forever, the same commands and keybindings (a "List/Delist" one that delists you if you're listed and lists you otherwise, plus "Clear Saved Roles") work through the Looking for Group window's Create Listing tab, without opening it:
 
 - `/adq join` lists you for dungeons with your saved roles. The roles are your Create Listing role check boxes, so ticking them there saves them too. Forever's listings have no leader role.
-- Which dungeons it lists you for is set in its options window (`/adq`, or the cog in `/uwu`): **All dungeons for my level** (every dungeon whose suggested levels fit yours, the default) or **My last listing's dungeons** (the dungeons you ticked the last time you listed yourself in Create Listing). The same window has a **Playstyle** dropdown (Create Listing's choices, or None to list without one).
+- Which dungeons it lists you for is set in its options tab (`/adq`, or the cog in `/uwu`): **All dungeons for my level** (every dungeon whose suggested levels fit yours, the default) or **My last listing's dungeons** (the dungeons you ticked the last time you listed yourself in Create Listing). The same tab has a **Playstyle** dropdown (Create Listing's choices, or None to list without one).
 - `/adq leave` removes your listing. It also clears the Browse tab's search results, which would otherwise keep showing your listing as delisted; search again to fill them back in.
 
 ### Chat Tab Cycler
@@ -68,7 +68,7 @@ Use `/cbg move` to toggle 'Move' mode, which keeps the bar visible so you can dr
 
 ### Favorite Colors Manager
 
-Keeps up to 100 favorite colors, each with a name, an optional one-line description and an optional folder, right beside the game's color picker. Whenever another addon (or a game setting) opens the color picker, the manager opens docked to its right. Click a favorite's **Copy** button to select its hex code, press Ctrl+C (addons can't reach your clipboard themselves), and paste it into the picker's hex box. **Save Current** saves the color the picker is showing as a new favorite. Don't want it popping up? Turn off **Open with the color picker** in its options (`/fcm options`, or the cog in `/uwu`).
+Keeps up to 100 favorite colors, each with a name, an optional one-line description and an optional folder, right beside the game's color picker. Whenever another addon (or a game setting) opens the color picker, the manager opens docked to its right. Click a favorite's **Copy** button to select its hex code, press Ctrl+C (addons can't reach your clipboard themselves), and paste it into the picker's hex box. **Save Current** saves the color the picker is showing as a new favorite. Don't want it popping up? Turn off **Open with the color picker** in its options (`/fcm options`, or its tab in `/uwu`).
 
 Type `/fcm` to open the manager on its own. There, clicking a favorite's color square opens the color picker to change it (Cancel puts the old color back), and **Add** picks a brand-new one. Click a name or description to edit it in place (Enter saves, Escape cancels), or right-click a favorite to rename it, edit its description, move it to a folder or delete it.
 
@@ -76,9 +76,9 @@ Type `/fcm` to open the manager on its own. There, clicking a favorite's color s
 - The sidebar filters by folder: All, Unfiled, or one of your own. Click **+ New folder** to make one, and right-click a folder to rename or delete it (deleting a folder moves its colors to Unfiled). New favorites start out Unfiled.
 - Every profile starts with a **Classes** folder holding each class's color. They're ordinary favorites, so keep, change or delete them as you like; resetting the profile brings the folder back.
 - Drag the window by its title bar and resize it from its bottom-right corner. Neither is remembered: it always reopens docked to the picker (or centered, with `/fcm`) at its default size.
-- Favorites are shared by all your characters through the "Default" profile. Use the options window's Profiles tab to make other sets and switch, copy or reset them. The manager's title shows which profile you're on, e.g. "Favorite Colors (Default)".
-- The cog next to **Add**/**Save Current** opens the options window without closing the manager or the color picker.
-- `/fcm help` opens the options window's **Help** tab, a short guide to all of the above.
+- Favorites are shared by all your characters through the "Default" profile. Use its **Profiles** tab to make other sets and switch, copy or reset them. The manager's title shows which profile you're on, e.g. "Favorite Colors (Default)".
+- The cog next to **Add**/**Save Current** opens its options tab without closing the manager or the color picker.
+- `/fcm help` opens its **Help** sub-tab, a short guide to all of the above.
 
 ### Mobile Banking Timer
 
@@ -103,7 +103,7 @@ Use `/qlc hide` and `/qlc show` to hide or show the counter (remembered across r
 
 ## Enabling & Disabling Utils
 
-Open the settings with `/uwu` (or find "Unusual WoW Utils" under Options > AddOns) and toggle each util. Changes take effect after a `/reload`.
+Open the unified settings window with `/uwu` (or find "Unusual WoW Utils" under Options > AddOns) to toggle each util or switch between all module tabs on the left. Individual module slash commands (e.g. `/os`, `/compass`, `/cim`) open the same window directly to that module's tab, switch to it if another tab is open, or close the window if that tab is already focused. Toggle changes take effect after a `/reload`.
 
 Type `/uwu help` to list the slash commands for UwU and all of its utils.
 

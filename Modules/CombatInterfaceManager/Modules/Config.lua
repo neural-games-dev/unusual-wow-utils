@@ -22,12 +22,7 @@ UWU:AddModuleChunk("CombatInterfaceManager", function()
    --## ==========================================================================
    -- `cim` is a passed in reference of CombatInterfaceManager's `self`
    function Config:Init(cim)
-      LibStub("AceConfig-3.0"):RegisterOptionsTable(
-         "CombatInterfaceManager",
-         self:GetBlizzOptionsFrame(cim)
-      )
-      -- the smallest an Ace window can be; fits the labels, 9 toggles & 4 dropdowns (resizing is turned off in Core.lua)
-      LibStub("AceConfigDialog-3.0"):SetDefaultSize("CombatInterfaceManager", 400, 485)
+      UWU:RegisterModuleOptions("CombatInterfaceManager", self:GetBlizzOptionsFrame(cim))
       -- its page under Unusual WoW Utils in Options > AddOns is added by Core.lua (see ShowAvailableModules)
    end
 

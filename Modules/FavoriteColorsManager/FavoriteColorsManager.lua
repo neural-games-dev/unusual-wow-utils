@@ -5,8 +5,6 @@
 local _, UWU = ...
 
 UWU:AddModuleChunk("FavoriteColorsManager", function()
-   local APP_NAME = "FavoriteColorsManager"
-
    local FCM = UWU.FCM
    local Store = FCM.Store
 
@@ -158,16 +156,14 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          FCM.OnDataChanged(event)
       end
 
-      LibStub("AceConfigRegistry-3.0"):NotifyChange(APP_NAME)
+      UWU:NotifyOptionsChange()
    end
 
    database.RegisterCallback(FCM, "OnProfileChanged", OnProfileChanged)
    database.RegisterCallback(FCM, "OnProfileCopied", OnProfileChanged)
    database.RegisterCallback(FCM, "OnProfileReset", OnProfileChanged)
 
-   LibStub("AceConfig-3.0"):RegisterOptionsTable(APP_NAME, options)
-   local aceConfigDialog = LibStub("AceConfigDialog-3.0")
-   aceConfigDialog:SetDefaultSize(APP_NAME, 440, 600) -- tall enough for the Help & Profiles tabs to fit without scrolling
+   UWU:RegisterModuleOptions("FavoriteColorsManager", options)
 
    --## ======================================================================
    --## MANAGER WINDOW
@@ -407,16 +403,16 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local hookedOptionsFrames = {}
 
    local function OnOptionsFrameHidden()
-      if optionsPaused and not aceConfigDialog.OpenFrames[APP_NAME] then
+      if optionsPaused and not UWU:IsOptionsOpen() then
          optionsPaused = false
          Window.ResumePickerClickAway()
       end
    end
 
    Window.onOptionsClick = function()
-      aceConfigDialog:Open(APP_NAME)
+      UWU:OpenSettings("FavoriteColorsManager")
 
-      local widget = aceConfigDialog.OpenFrames[APP_NAME]
+      local widget = UWU:GetOptionsFrameWidget()
       if widget and not optionsPaused then
          optionsPaused = true
          Window.PausePickerClickAway()
@@ -477,14 +473,9 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
             end
          elseif command == "help" then
             -- always opens (never toggles closed), on the Help tab
-            aceConfigDialog:Open(APP_NAME)
-            aceConfigDialog:SelectGroup(APP_NAME, "help")
+            UWU:OpenSettings("FavoriteColorsManager", "help")
          elseif command == "options" then
-            if aceConfigDialog.OpenFrames[APP_NAME] then
-               aceConfigDialog:Close(APP_NAME)
-            else
-               aceConfigDialog:Open(APP_NAME)
-            end
+            UWU:ToggleSettings("FavoriteColorsManager")
          else
             FCM.Print("Use /fcm to open the manager, /fcm options, or /fcm help.")
          end

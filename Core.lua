@@ -10,9 +10,14 @@ local addonName, UWU = ...
 UWU.modules = {}
 UWU.moduleOrder = {}
 
--- Our category in Options > AddOns. Each loaded util with an options window (`configApp`) gets
+-- Our category in Options > AddOns. Each loaded util with options (`mod.options`) gets
 -- a page under it, added by ShowAvailableModules in the same order as the /uwu settings page.
 UWU.SETTINGS_CATEGORY = "Unusual WoW Utils"
+UWU.MAIN_GROUP_KEY = "modules"
+UWU.BLIZ_MAIN_APP = addonName .. "Bliz"
+UWU.SUPER_WIDTH = 720
+UWU.SUPER_HEIGHT = 670
+UWU.TREE_WIDTH = 215
 
 -- WoW Forever runs the retail client & API with its own interface numbers (16000+), so it's told apart by those.
 -- Its WOW_PROJECT_CAMELOT is checked too, in case a later build changes the numbering.
@@ -104,7 +109,6 @@ UWU:RegisterModule("CombatInterfaceManager", {
       { "/cim", "Open or close the options window" },
       { "/cim debug", "Toggle debug logging" },
    },
-   configApp = "CombatInterfaceManager", -- its AceConfig app name, opened by the cog in /uwu
 })
 
 UWU:RegisterModule("Compass", {
@@ -118,7 +122,6 @@ UWU:RegisterModule("Compass", {
       { "/compass hide", "Hide the compass" },
       { "/compass reset", "Move the compass back to the center of the screen" },
    },
-   configApp = "Compass",
 })
 
 UWU:RegisterModule("CooldownBarGlobal", {
@@ -129,7 +132,6 @@ UWU:RegisterModule("CooldownBarGlobal", {
       { "/cbg", "Open or close the options window" },
       { "/cbg move", "Toggle 'Move' mode (keeps the bar visible so you can drag it)" },
    },
-   configApp = "Cooldown Bar Global",
 })
 
 UWU:RegisterModule("MobileBankingTimer", {
@@ -142,7 +144,6 @@ UWU:RegisterModule("MobileBankingTimer", {
       { "/mbt test", "Run the timer for 10 seconds" },
       { "/mbt reset", "Move the timer back to its default spot" },
    },
-   configApp = "MobileBankingTimer",
    -- it's unknown whether WoW Forever has the Mobile Banking guild perk, so there it's only shown to characters
    -- who know the spell
    isAvailable = function()
@@ -160,7 +161,6 @@ UWU:RegisterModule("ObviousStatuses", {
       { "/os", "Open or close the options window" },
       { "/os debug", "List this zone's map IDs and your buffs (for setting up the phase status)" },
    },
-   configApp = "ObviousStatuses",
 })
 
 UWU:RegisterModule("QuestLogCounter", {
@@ -173,7 +173,6 @@ UWU:RegisterModule("QuestLogCounter", {
       { "/qlc hide", "Hide the counter" },
       { "/qlc reset", "Move the counter back to its location after dragging it" },
    },
-   configApp = "Quest Log Counter",
 })
 
 -- Display names for the bindings in Bindings.xml. They're defined here, not in the modules, so
@@ -239,8 +238,7 @@ if UWU.IS_FOREVER then
          { "/adq clear", "Clear your saved roles" },
          { "/adq help", "List the ADQ commands" },
       },
-      configApp = "AutoDungeonQueue",
-      openKeyBindings = OpenAutoDungeonQueueKeyBindings, -- for the Key Bindings button in its options window
+      openKeyBindings = OpenAutoDungeonQueueKeyBindings, -- for the Key Bindings button on its options page
    })
 else
    UWU:RegisterModule("AutoDungeonQueue", {
@@ -257,17 +255,18 @@ else
          { "/adq clear", "Clear your saved roles" },
          { "/adq help", "List the ADQ commands" },
       },
-      -- no options window, so its /uwu button opens the game's Key Bindings instead
+      -- key icon shortcut on the /uwu main tab opens Key Bindings directly
       configIcon = KEY_BINDINGS_ICON,
       configWord = "Keybinds", -- the button's hover tooltip
       openConfig = OpenAutoDungeonQueueKeyBindings,
+      openKeyBindings = OpenAutoDungeonQueueKeyBindings,
    })
 end
 
 UWU:RegisterModule("ChatTabCycler", {
    title = "Chat Tab Cycler",
    desc = "Keybinds to cycle your chat tabs forward AND backward, or go straight to one.",
-   -- no options window, so its /uwu button opens the game's Key Bindings instead
+   -- key icon shortcut on the /uwu main tab opens Key Bindings directly
    configIcon = KEY_BINDINGS_ICON,
    configWord = "Keybinds",
    openConfig = function()
@@ -284,7 +283,6 @@ UWU:RegisterModule("FavoriteColorsManager", {
       { "/fcm options", "Open or close the options window" },
       { "/fcm help", "Show how to use the manager (the options window's Help tab)" },
    },
-   configApp = "FavoriteColorsManager",
 })
 
 --## ==========================================================================
@@ -360,6 +358,7 @@ function UWU:RegisterSettings()
 
    for i, key in ipairs(self:GetSortedModuleKeys()) do
       local mod = self.modules[key]
+      mod.treeOrder = 10 + i
 
       -- only drawn after login, so it's safe to check here
       local function IsUnavailable()
@@ -391,8 +390,8 @@ function UWU:RegisterSettings()
          order = 10 + i * 2,
       }
 
-      -- button to the right of the toggle: a cog that opens the util's own options window,
-      -- or a module-specific icon & action (`configIcon` / `openConfig`)
+      -- button to the right of the toggle: switches to the module's vertical tab,
+      -- or runs a module-specific icon & action (`configIcon` / `openConfig`, e.g. Keybinds)
       args[key .. "Config"] = {
          type = "execute",
          name = "",
@@ -405,56 +404,140 @@ function UWU:RegisterSettings()
             if mod.openConfig then
                mod.openConfig()
             else
-               LibStub("AceConfigDialog-3.0"):Open(mod.configApp)
+               self:OpenSettings(key)
             end
          end,
          disabled = function()
-            -- an AceConfig options window only exists once its module has loaded
-            return mod.configApp and mod.status ~= "loaded"
+            -- an options page only exists once its module has loaded
+            return not mod.openConfig and mod.status ~= "loaded"
          end,
-         hidden = function()
-            return not (mod.configApp or mod.openConfig) or IsUnavailable()
-         end,
+         hidden = IsUnavailable,
          width = 0.2,
          order = 10 + i * 2 + 1,
       }
    end
 
-   LibStub("AceConfig-3.0"):RegisterOptionsTable(addonName, {
+   local mainGroup = {
       type = "group",
       name = "Unusual WoW Utils",
+      order = 0,
       args = args,
-   })
-   LibStub("AceConfigDialog-3.0"):SetDefaultSize(addonName, 440, 420) -- Ace's default (700x500) is mostly empty space
-   -- the utils' own option pages are added under this one (see UWU.SETTINGS_CATEGORY)
-   LibStub("AceConfigDialog-3.0"):AddToBlizOptions(addonName, UWU.SETTINGS_CATEGORY)
+   }
+
+   self.rootOptions = {
+      type = "group",
+      name = "Unusual WoW Utils",
+      childGroups = "tree",
+      args = {
+         [self.MAIN_GROUP_KEY] = mainGroup,
+      },
+   }
+
+   local aceConfig = LibStub("AceConfig-3.0")
+   local dialog = LibStub("AceConfigDialog-3.0")
+
+   aceConfig:RegisterOptionsTable(addonName, self.rootOptions)
+   dialog:SetDefaultSize(addonName, self.SUPER_WIDTH, self.SUPER_HEIGHT)
+
+   local status = dialog:GetStatusTable(addonName)
+   status.groups = status.groups or {}
+   status.groups.treewidth = self.TREE_WIDTH
+   status.groups.treesizable = false
+
+   -- Options > AddOns keeps its single-page main entry without nesting a second tree inside Blizzard's panel
+   aceConfig:RegisterOptionsTable(self.BLIZ_MAIN_APP, mainGroup)
+   dialog:AddToBlizOptions(self.BLIZ_MAIN_APP, UWU.SETTINGS_CATEGORY)
+end
+
+-- Attaches a module's AceConfig group table into the unified super frame's left tree.
+-- Safe to call at chunk load time or later inside AceAddon OnInitialize.
+function UWU:RegisterModuleOptions(key, moduleOptions)
+   local mod = self.modules[key]
+   moduleOptions.name = mod.title
+   moduleOptions.order = mod.treeOrder
+   if mod.isAvailable then
+      moduleOptions.hidden = function()
+         return not self:IsModuleAvailable(key)
+      end
+   end
+
+   mod.options = moduleOptions
+   if self.rootOptions then
+      self.rootOptions.args[key] = moduleOptions
+      self:NotifyOptionsChange()
+   end
+end
+
+function UWU:NotifyOptionsChange()
+   local registry = LibStub("AceConfigRegistry-3.0")
+   registry:NotifyChange(addonName)
+   registry:NotifyChange(self.BLIZ_MAIN_APP)
+end
+
+function UWU:GetOptionsFrameWidget()
+   return LibStub("AceConfigDialog-3.0").OpenFrames[addonName]
+end
+
+function UWU:IsOptionsOpen()
+   return self:GetOptionsFrameWidget() ~= nil
+end
+
+function UWU:OpenSettings(moduleKey, ...)
+   local dialog = LibStub("AceConfigDialog-3.0")
+   local targetKey = moduleKey or self.MAIN_GROUP_KEY
+   local isOpen = dialog.OpenFrames[addonName] ~= nil
+
+   dialog:SelectGroup(addonName, targetKey, ...)
+   if not isOpen then
+      dialog:Open(addonName)
+   end
+end
+
+function UWU:ToggleSettings(moduleKey, ...)
+   local dialog = LibStub("AceConfigDialog-3.0")
+   local targetKey = moduleKey or self.MAIN_GROUP_KEY
+   local status = dialog:GetStatusTable(addonName)
+   local currentKey = status.groups and status.groups.selected
+
+   if dialog.OpenFrames[addonName] and currentKey == targetKey and select("#", ...) == 0 then
+      dialog:Close(addonName)
+   else
+      self:OpenSettings(targetKey, ...)
+   end
 end
 
 -- Once a loaded util is available (see IsModuleAvailable), this adds its page under our category
--- in Options > AddOns, if it has an options window, and runs its `OnAvailable` (set by the util).
+-- in Options > AddOns, if it registered options, and runs its `OnAvailable` (set by the util).
 -- The pages are added in the /uwu page's order, since the game lists them in the order they're
 -- added. A util may register its options table later (e.g. in its Ace OnInitialize); Ace only
 -- needs it once the page is shown. Runs at login & whenever spells change, so a util that only
 -- becomes available later (e.g. a perk being learned) shows up then, at the end of the list.
 -- A page can't be removed again, so one that stops being available keeps its page until a reload.
 function UWU:ShowAvailableModules()
+   local changed = false
+
    for _, key in ipairs(self:GetSortedModuleKeys()) do
       local mod = self.modules[key]
 
       if mod.status == "loaded" and not mod.shown and self:IsModuleAvailable(key) then
          -- a failed page is reported without stopping the other utils, and is tried again next time
-         local registered = not mod.configApp or xpcall(function()
-            LibStub("AceConfigDialog-3.0"):AddToBlizOptions(mod.configApp, mod.title, UWU.SETTINGS_CATEGORY)
+         local registered = not mod.options or xpcall(function()
+            LibStub("AceConfigDialog-3.0"):AddToBlizOptions(addonName, mod.title, UWU.SETTINGS_CATEGORY, key)
          end, geterrorhandler())
 
          if registered then
             mod.shown = true
+            changed = true
 
             if mod.OnAvailable then
                xpcall(mod.OnAvailable, geterrorhandler())
             end
          end
       end
+   end
+
+   if changed and self.rootOptions then
+      self:NotifyOptionsChange()
    end
 end
 
@@ -500,43 +583,23 @@ SlashCmdList["UNUSUALWOWUTILS"] = function(msg)
       return
    end
 
-   local dialog = LibStub("AceConfigDialog-3.0")
-
-   if dialog.OpenFrames[addonName] then
-      dialog:Close(addonName)
-   else
-      dialog:Open(addonName)
-   end
+   UWU:ToggleSettings()
 end
 
--- Windows that can't be resized, however they're opened (slash command, /uwu cog, etc.).
--- Ace turns resizing back on whenever it reuses one of these pooled windows for anything else.
+-- Windows that can't be resized, however they're opened (/uwu or any module slash command).
+-- Ace turns resizing back on whenever it reuses this pooled window for anything else.
 local FIXED_SIZE_WINDOWS = {
-   [addonName] = true, -- the /uwu settings window
-   AutoDungeonQueue = true, -- /adq (WoW Forever only)
-   CombatInterfaceManager = true, -- /cim
-   Compass = true, -- /compass
-   FavoriteColorsManager = true, -- /fcm options
-   MobileBankingTimer = true, -- /mbt
-   ["Quest Log Counter"] = true, -- /qlc
+   [addonName] = true,
 }
 
 -- WoW Forever's own windows (e.g. the color picker) have a bronze dialog border, but Ace draws its windows
--- with older textures that stay grey there. So on Forever, our windows get the game's border & title plate
--- (the color picker's templates & border layout) while they're open. Ace reuses its windows for other
--- options (and other addons), so its own look is put back when one closes.
+-- with older textures that stay grey there. So on Forever, our window gets the game's border & title plate
+-- (the color picker's templates & border layout) while it's open. Ace reuses its windows for other
+-- options (and other addons), so its own look is put back when it closes.
 local ACE_HEADER_TEXTURE = 131080 -- Interface\DialogFrame\UI-DialogBox-Header, Ace's title plate
 
 local function IsOurWindow(appName)
-   if appName == addonName then
-      return true
-   end
-   for _, mod in pairs(UWU.modules) do
-      if mod.configApp == appName then
-         return true
-      end
-   end
-   return false
+   return appName == addonName
 end
 
 local function UsesForeverDialogLook()
