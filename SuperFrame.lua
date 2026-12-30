@@ -1076,8 +1076,17 @@ local function CopyTableShallow(src)
    return copy
 end
 
+local function CopyUserData(src)
+   local copy = CopyTableShallow(src)
+   if copy.path then
+      copy.path = CopyTableShallow(copy.path)
+   end
+   return copy
+end
+
 -- AceConfigDialog's ColorPicker widget passes `self` to ColorPickerFrame callbacks. Switching tabs
--- releases the widget and wipes `events`/`userdata`; routing clicks through a proxy keeps the live
+-- releases the widget and wipes `events`/`userdata` (and CleanUserData recycles `userdata.path`
+-- during `Fire("OnRelease")` before `OnRelease` runs); capturing a snapshot on click keeps the live
 -- preview and Cancel callbacks working until the picker closes.
 local function CreateColorPickerProxy(widget, moduleKey)
    local proxy = {
@@ -1089,8 +1098,8 @@ local function CreateColorPickerProxy(widget, moduleKey)
       disabled = widget.disabled,
       released = false,
       moduleKey = moduleKey,
-      events = nil,
-      userdata = nil,
+      events = CopyTableShallow(widget.events),
+      userdata = CopyUserData(widget.userdata),
    }
 
    function proxy:GetUserDataTable()
@@ -1178,8 +1187,6 @@ local function SkinColorPicker(widget)
       end
       local proxy = self.uwuActivePickerProxy
       if proxy then
-         proxy.events = CopyTableShallow(self.events)
-         proxy.userdata = CopyTableShallow(self.userdata)
          proxy.released = true
          self.uwuActivePickerProxy = nil
       end

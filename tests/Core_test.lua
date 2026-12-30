@@ -227,6 +227,13 @@ local function Setup(isForever)
                ReleaseWidget(sub)
             end
          end
+         -- Mirror AceGUI:Release + AceConfigDialog's CleanUserData: `userdata.path` is wiped/pooled
+         -- during `Fire("OnRelease")` BEFORE `w:OnRelease()` executes.
+         if w.userdata and w.userdata.path then
+            for k in pairs(w.userdata.path) do
+               w.userdata.path[k] = nil
+            end
+         end
          if w.OnRelease then
             w:OnRelease()
          end
@@ -636,7 +643,7 @@ function T.test_color_picker_callbacks_survive_page_switch()
          b = sentinel.b,
          a = 1,
          events = {},
-         userdata = { appName = "UnusualWowUtils" },
+         userdata = { appName = "UnusualWowUtils", path = { "general", "bgColor" } },
       }
       frame.obj = widget
       function widget:SetColor(r, g, b, a)
@@ -655,9 +662,11 @@ function T.test_color_picker_callbacks_survive_page_switch()
          end
       end
       local function ActivateControl(self, ev, r, g, b)
+         local user = self:GetUserDataTable()
+         assert(user.path and user.path[1] == "general" and user.path[2] == "bgColor", "path was wiped before ActivateControl")
          sentinel.r, sentinel.g, sentinel.b = r, g, b
          if ev == "OnValueConfirmed" then
-            local rf = self:GetUserDataTable().rootframe
+            local rf = user.rootframe
             env.dialog:Open("UnusualWowUtils", rf, "Compass")
          end
       end
