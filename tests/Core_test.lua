@@ -2,17 +2,33 @@
 -- smart-toggle slash routing, and scoped reversible AceGUI skinning (pure Lua, no WoW API).
 -- Run from the repo root: lua tests/Core_test.lua
 
-local function MakeRegion(initialTex)
-   local r = { shown = true, alpha = 1, tex = initialTex, color = { 1, 1, 1, 1 }, text = "" }
+local function MakeRegion(initialTex, objType)
+   local r = {
+      objType = objType or "Texture",
+      shown = true,
+      alpha = 1,
+      tex = initialTex,
+      color = { 1, 1, 1, 1 },
+      text = "",
+      points = {},
+      fontPath = "Fonts\\FRIZQT__.TTF",
+      fontSize = 12,
+      fontFlags = "",
+   }
+   function r:GetObjectType() return self.objType end
+   function r:GetFont() return self.fontPath, self.fontSize, self.fontFlags end
+   function r:SetFont(p, s, fl) self.fontPath, self.fontSize, self.fontFlags = p, s, fl end
    function r:Show() self.shown = true end
    function r:Hide() self.shown = false end
    function r:SetShown(v) self.shown = v and true or false end
    function r:IsShown() return self.shown end
    function r:SetAlpha(a) self.alpha = a end
    function r:GetAlpha() return self.alpha end
-   function r:SetPoint() end
+   function r:SetPoint(...) table.insert(self.points, { ... }) end
    function r:SetAllPoints() end
-   function r:ClearAllPoints() end
+   function r:ClearAllPoints() self.points = {} end
+   function r:GetNumPoints() return #self.points end
+   function r:GetPoint(i) local p = self.points[i]; return p[1], p[2], p[3], p[4], p[5] end
    function r:SetSize() end
    function r:SetWidth() end
    function r:SetHeight() end
@@ -43,13 +59,27 @@ local function MakeFrame(kind, name, parent)
       scripts = {},
       hooks = {},
       regions = {},
+      children = {},
+      fontPath = "Fonts\\FRIZQT__.TTF",
+      fontSize = 12,
+      fontFlags = "",
    }
+   if parent and parent.children then
+      table.insert(parent.children, f)
+   end
+   function f:GetObjectType() return self.kind end
+   function f:GetFont() return self.fontPath, self.fontSize, self.fontFlags end
+   function f:SetFont(p, s, fl) self.fontPath, self.fontSize, self.fontFlags = p, s, fl end
+   function f:GetRegions() return table.unpack(self.regions) end
+   function f:GetChildren() return table.unpack(self.children) end
    function f:Show() self.shown = true end
    function f:Hide()
       self.shown = false
       if self.scripts.OnHide then self.scripts.OnHide(self) end
    end
    function f:IsShown() return self.shown end
+   function f:GetName() return self.name end
+   function f:SetTextColor() end
    function f:SetParent(p) self.parent = p end
    function f:SetPoint() end
    function f:ClearAllPoints() end
@@ -89,12 +119,12 @@ local function MakeFrame(kind, name, parent)
       table.insert(self.hooks[ev], fn)
    end
    function f:CreateTexture()
-      local t = MakeRegion()
+      local t = MakeRegion(nil, "Texture")
       table.insert(self.regions, t)
       return t
    end
    function f:CreateFontString()
-      local fs = MakeRegion()
+      local fs = MakeRegion(nil, "FontString")
       table.insert(self.regions, fs)
       return fs
    end
@@ -414,7 +444,7 @@ function T.test_scoped_acegui_skinning_restores_on_release()
    local normalTex = MakeRegion("BlizNormal")
    btnFrame.Left, btnFrame.Middle, btnFrame.Right = MakeRegion(), MakeRegion(), MakeRegion()
    function btnFrame:GetNormalTexture() return normalTex end
-   local btnText = MakeRegion()
+   local btnText = btnFrame:CreateFontString()
    btnText:SetText("Reload UI")
    local buttonWidget = { type = "Button", frame = btnFrame, text = btnText }
 
@@ -429,24 +459,112 @@ function T.test_scoped_acegui_skinning_restores_on_release()
       checked = true,
    }
 
+   local dropHost = MakeFrame("Frame")
+   local dropFrame = MakeFrame("Frame", nil, dropHost)
+   dropFrame.Left, dropFrame.Middle, dropFrame.Right = MakeRegion(), MakeRegion(), MakeRegion()
+   local dropWidget = {
+      type = "Dropdown",
+      frame = dropHost,
+      dropdown = dropFrame,
+      label = MakeRegion(),
+      text = MakeRegion(),
+   }
+
+   local editFrame = MakeFrame("EditBox")
+   editFrame.Left, editFrame.Mid, editFrame.Right = MakeRegion(), MakeRegion(), MakeRegion()
+   local editHost = MakeFrame("Frame")
+   local editLabel = editHost:CreateFontString()
+   editFrame:SetParent(editHost)
+   table.insert(editHost.children, editFrame)
+   local editWidget = {
+      type = "EditBox",
+      frame = editHost,
+      editbox = editFrame,
+      label = editLabel,
+   }
+
+   -- Custom ObviousStatuses widget types + TabGroup highlight texture clearing
+   local osCheck = {
+      type = "UWU-FifthWidth-CheckBox",
+      frame = MakeFrame("Button"),
+      checkbg = MakeRegion(),
+      check = MakeRegion(),
+      highlight = MakeRegion(),
+      text = MakeRegion(nil, "FontString"),
+      checked = false,
+   }
+   local osNudgeFrame = MakeFrame("Button")
+   osNudgeFrame.Left, osNudgeFrame.Middle, osNudgeFrame.Right = MakeRegion(), MakeRegion(), MakeRegion()
+   local osNudgeBtn = { type = "UWU-LargeTextButton", frame = osNudgeFrame, text = osNudgeFrame:CreateFontString() }
+
+   local tabBtn = MakeFrame("Button")
+   tabBtn:Show()
+   local tabHl = MakeRegion("Interface\\PaperDollInfoFrame\\UI-Character-Tab-Highlight")
+   local tabFs = tabBtn:CreateFontString()
+   function tabBtn:GetHighlightTexture() return tabHl end
+   function tabBtn:SetHighlightTexture(tex) tabHl:SetTexture(tex) end
+   function tabBtn:GetFontString() return tabFs end
+   local tabGroupFrame = MakeFrame("Frame")
+   table.insert(tabGroupFrame.children, tabBtn)
+   local tabGroup = {
+      type = "TabGroup",
+      frame = tabGroupFrame,
+      border = MakeFrame("Frame"),
+      tabs = { tabBtn },
+      SelectTab = function() end,
+      BuildTabs = function() end,
+   }
+
    env.setContentChildren(function()
-      return { buttonWidget, checkWidget }
+      return { buttonWidget, checkWidget, dropWidget, editWidget, osCheck, osNudgeBtn, tabGroup }
    end)
 
    env.UWU:OpenSettings()
    assert(buttonWidget.uwuSkinned == true and buttonWidget.uwuPrimary == true)
-   assert(btnFrame.Left:IsShown() == false and normalTex:GetAlpha() == 0)
-   assert(btnFrame.uwuButtonBg:IsShown() == true)
+   assert(btnFrame.Left:GetAlpha() == 0 and normalTex:GetAlpha() == 0)
+   assert(btnFrame.uwuSurface and btnFrame.uwuSurface.fill:IsShown() == true)
+   assert(btnFrame.uwuButtonBg == nil)
+   assert(select(2, btnText:GetFont()) == 13)
+
+   -- Re-opening while shown does not double-bump font sizes
+   env.UWU:OpenSettings()
+   assert(select(2, btnText:GetFont()) == 13)
+   assert(select(2, editFrame:GetFont()) == 13)
+   assert(select(2, editLabel:GetFont()) == 13)
+   assert(select(2, tabFs:GetFont()) == 13)
 
    assert(checkWidget.uwuSkinned == true)
    assert(checkWidget.checkbg:GetAlpha() == 0 and checkWidget.uwuCheckBox:IsShown() == true)
 
-   -- Closing UWU_SuperFrame releases children and restores pooled AceGUI state cleanly
+   assert(dropWidget.uwuSkinned == true and dropFrame.Left:IsShown() == false)
+   assert(dropFrame.uwuSurface and dropFrame.uwuSurface.fill:IsShown() == true)
+   assert(dropHost.uwuDropBg == nil)
+
+   assert(editWidget.uwuSkinned == true and editFrame.Left:IsShown() == false)
+   assert(editFrame.uwuSurface and editFrame.uwuSurface.fill:IsShown() == true)
+   assert(editFrame.uwuBg == nil)
+
+   assert(osCheck.uwuSkinned == true and osCheck.uwuCheckBox:IsShown() == true)
+   assert(osNudgeBtn.uwuSkinned == true and osNudgeFrame.uwuSurface.fill:IsShown() == true)
+   assert(tabGroup.uwuSkinned == true and tabHl:GetTexture() == nil and tabHl:IsShown() == false)
+
+   -- Closing UWU_SuperFrame releases children and restores pooled AceGUI state & font sizes cleanly
    env.UWU.SuperFrame:Close()
-   assert(buttonWidget.uwuSkinned == nil and btnFrame.Left:IsShown() == true and normalTex:GetAlpha() == 1)
-   assert(btnFrame.uwuButtonBg:IsShown() == false)
+   assert(buttonWidget.uwuSkinned == nil and btnFrame.Left:GetAlpha() == 1 and normalTex:GetAlpha() == 1)
+   assert(btnFrame.uwuSurface.fill:IsShown() == false)
+   assert(select(2, btnText:GetFont()) == 12)
+   assert(select(2, editFrame:GetFont()) == 12)
+   assert(select(2, editLabel:GetFont()) == 12)
+   assert(select(2, tabFs:GetFont()) == 12)
    assert(checkWidget.uwuSkinned == nil and checkWidget.checkbg:GetAlpha() == 1)
    assert(checkWidget.uwuCheckBox:IsShown() == false)
+   assert(dropWidget.uwuSkinned == nil and dropFrame.Left:IsShown() == true)
+   assert(dropFrame.uwuSurface.fill:IsShown() == false)
+   assert(editWidget.uwuSkinned == nil and editFrame.Left:IsShown() == true)
+   assert(editFrame.uwuSurface.fill:IsShown() == false)
+   assert(osCheck.uwuSkinned == nil and osCheck.uwuCheckBox:IsShown() == false)
+   assert(osNudgeBtn.uwuSkinned == nil and osNudgeFrame.uwuSurface.fill:IsShown() == false)
+   assert(tabGroup.uwuSkinned == nil and tabHl:GetTexture() == "Interface\\PaperDollInfoFrame\\UI-Character-Tab-Highlight")
 end
 
 local passed, failed = 0, 0

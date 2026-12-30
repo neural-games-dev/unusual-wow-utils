@@ -69,14 +69,82 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    --## ======================================================================
    --## EMBEDDED MATERIAL THEME HELPERS
    --## ======================================================================
+   local function StopPixelSnapping(region)
+      if region.SetSnapToPixelGrid then
+         region:SetSnapToPixelGrid(false)
+         region:SetTexelSnappingBias(0)
+      end
+   end
+
+   local function AttachFlatSurface(frame, left, top, right, bottom)
+      local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
+      fill:SetPoint("TOPLEFT", frame, "TOPLEFT", left or 0, top or 0)
+      fill:SetPoint("BOTTOMRIGHT", frame, "BOTTOMRIGHT", right or 0, bottom or 0)
+      StopPixelSnapping(fill)
+
+      local edges = {}
+      local topEdge = frame:CreateTexture(nil, "BORDER", nil, -8)
+      if PixelUtil and PixelUtil.SetHeight then
+         PixelUtil.SetHeight(topEdge, 1, 1)
+      else
+         topEdge:SetHeight(1)
+      end
+      topEdge:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
+      topEdge:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+      edges[1] = topEdge
+
+      local bottomEdge = frame:CreateTexture(nil, "BORDER", nil, -8)
+      if PixelUtil and PixelUtil.SetHeight then
+         PixelUtil.SetHeight(bottomEdge, 1, 1)
+      else
+         bottomEdge:SetHeight(1)
+      end
+      bottomEdge:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, 0)
+      bottomEdge:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+      edges[2] = bottomEdge
+
+      local leftEdge = frame:CreateTexture(nil, "BORDER", nil, -8)
+      if PixelUtil and PixelUtil.SetWidth then
+         PixelUtil.SetWidth(leftEdge, 1, 1)
+      else
+         leftEdge:SetWidth(1)
+      end
+      leftEdge:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
+      leftEdge:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, 0)
+      edges[3] = leftEdge
+
+      local rightEdge = frame:CreateTexture(nil, "BORDER", nil, -8)
+      if PixelUtil and PixelUtil.SetWidth then
+         PixelUtil.SetWidth(rightEdge, 1, 1)
+      else
+         rightEdge:SetWidth(1)
+      end
+      rightEdge:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+      rightEdge:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+      edges[4] = rightEdge
+
+      for _, edge in ipairs(edges) do
+         StopPixelSnapping(edge)
+      end
+
+      return function(cBg, cBorder)
+         fill:SetColorTexture(cBg[1], cBg[2], cBg[3], cBg[4] or 1)
+         for _, edge in ipairs(edges) do
+            edge:SetColorTexture(cBorder[1], cBorder[2], cBorder[3], cBorder[4] or 1)
+         end
+      end
+   end
+
    local function StyleFlatButton(btn, isPrimary)
       local T = UWU.THEME
       if not T then
          return
       end
+      local name = btn.GetName and btn:GetName()
       for _, key in ipairs({ "Left", "Middle", "Right" }) do
-         if btn[key] then
-            btn[key]:Hide()
+         local tex = btn[key] or (name and _G[name .. key])
+         if tex and tex.SetAlpha then
+            tex:SetAlpha(0)
          end
       end
       for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
@@ -86,10 +154,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          end
       end
 
-      local bg = CreateFrame("Frame", nil, btn, "BackdropTemplate")
-      bg:SetAllPoints()
-      bg:SetFrameLevel(math.max(0, btn:GetFrameLevel() - 1))
-      bg:SetBackdrop(T.backdrop)
+      local setSurfaceColors = AttachFlatSurface(btn)
 
       local function ApplyState(hovered)
          local enabled = btn:IsEnabled()
@@ -103,8 +168,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
             cBg = hovered and T.bgHover or T.bgElevated
             cBorder = hovered and T.accent or T.borderStrong
          end
-         bg:SetBackdropColor(cBg[1], cBg[2], cBg[3], cBg[4] or 1)
-         bg:SetBackdropBorderColor(cBorder[1], cBorder[2], cBorder[3], cBorder[4] or 1)
+         setSurfaceColors(cBg, cBorder)
          local fs = btn:GetFontString()
          if fs then
             local tc = enabled and T.textPrimary or T.textDisabled
@@ -129,25 +193,23 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       if not T then
          return
       end
+      local name = box.GetName and box:GetName()
       for _, key in ipairs({ "Left", "Middle", "Mid", "Right" }) do
-         if box[key] then
-            box[key]:Hide()
+         local tex = box[key] or (name and _G[name .. key])
+         if tex and tex.SetAlpha then
+            tex:SetAlpha(0)
          end
       end
-      local bg = CreateFrame("Frame", nil, box, "BackdropTemplate")
-      bg:SetPoint("TOPLEFT", -4, 0)
-      bg:SetPoint("BOTTOMRIGHT", 2, 0)
-      bg:SetFrameLevel(math.max(0, box:GetFrameLevel() - 1))
-      bg:SetBackdrop(T.backdrop)
-      bg:SetBackdropColor(T.bgElevated[1], T.bgElevated[2], T.bgElevated[3], 1)
-      bg:SetBackdropBorderColor(T.borderSubtle[1], T.borderSubtle[2], T.borderSubtle[3], 1)
+
+      local setSurfaceColors = AttachFlatSurface(box, -4, 0, 2, 0)
+      setSurfaceColors(T.bgElevated, T.borderSubtle)
       box:SetTextColor(T.textPrimary[1], T.textPrimary[2], T.textPrimary[3], 1)
 
       box:HookScript("OnEditFocusGained", function()
-         bg:SetBackdropBorderColor(T.accent[1], T.accent[2], T.accent[3], 1)
+         setSurfaceColors(T.bgElevated, T.accent)
       end)
       box:HookScript("OnEditFocusLost", function()
-         bg:SetBackdropBorderColor(T.borderSubtle[1], T.borderSubtle[2], T.borderSubtle[3], 1)
+         setSurfaceColors(T.bgElevated, T.borderSubtle)
       end)
    end
 
@@ -248,6 +310,13 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       row.desc:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -2)
       row.desc:SetPoint("RIGHT", row.hexBox, "LEFT", -10, 0)
 
+      if view.mode == "standalone" and UWU.BumpFont then
+         UWU.BumpFont(row.name)
+         UWU.BumpFont(row.desc)
+         UWU.BumpFont(row.hexBox)
+         UWU.BumpFont(row.copyButton:GetFontString())
+      end
+
       row.highlight = row:CreateTexture(nil, "HIGHLIGHT")
       row.highlight:SetAllPoints()
       row.highlight:SetColorTexture(1, 1, 1, 0.05)
@@ -340,6 +409,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          row.count = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
          row.count:SetPoint("RIGHT", -4, 0)
          row.label:SetPoint("RIGHT", row.count, "LEFT", -4, 0)
+
+         if view.mode == "standalone" and UWU.BumpFont then
+            UWU.BumpFont(row.label)
+            UWU.BumpFont(row.count)
+         end
 
          if view.mode == "standalone" and UWU.THEME then
             local hl = row:CreateTexture(nil, "HIGHLIGHT")
@@ -764,6 +838,9 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          end
          editor:SetPoint("RIGHT", row.hexBox, "LEFT", -10, 0)
          editor:SetFrameLevel(row:GetFrameLevel() + 10)
+         if view.mode == "standalone" and UWU.BumpFont then
+            UWU.BumpFont(editor)
+         end
 
          editor.favId, editor.field = favId, field
          editor:SetText(row.fav[field])

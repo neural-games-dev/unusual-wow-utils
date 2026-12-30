@@ -92,6 +92,97 @@ local function RestoreRegions(savedList)
    end
 end
 
+local function SetAlphaSaved(region, alpha, savedList)
+   if region and region.SetAlpha and region.GetAlpha then
+      savedList[region] = region:GetAlpha()
+      region:SetAlpha(alpha)
+   end
+end
+
+local function RestoreAlphas(savedList)
+   for region, prevAlpha in pairs(savedList) do
+      if region.SetAlpha then
+         region:SetAlpha(prevAlpha)
+      end
+   end
+end
+
+local function StopPixelSnapping(region)
+   if region.SetSnapToPixelGrid then
+      region:SetSnapToPixelGrid(false)
+      region:SetTexelSnappingBias(0)
+   end
+end
+
+local function SetPixelHeight(region, height)
+   if PixelUtil and PixelUtil.SetHeight then
+      PixelUtil.SetHeight(region, height, 1)
+   else
+      region:SetHeight(height)
+   end
+end
+
+local function SetPixelWidth(region, width)
+   if PixelUtil and PixelUtil.SetWidth then
+      PixelUtil.SetWidth(region, width, 1)
+   else
+      region:SetWidth(width)
+   end
+end
+
+-- Pure Texture-based flat surface drawn directly on `frame` in BACKGROUND/BORDER,
+-- so it never creates a child Frame whose FrameLevel can drift above FontStrings.
+local function CreateFlatSurface(frame)
+   local fill = frame:CreateTexture(nil, "BACKGROUND", nil, -8)
+   local topEdge = frame:CreateTexture(nil, "BORDER", nil, -8)
+   local bottomEdge = frame:CreateTexture(nil, "BORDER", nil, -8)
+   local leftEdge = frame:CreateTexture(nil, "BORDER", nil, -8)
+   local rightEdge = frame:CreateTexture(nil, "BORDER", nil, -8)
+
+   StopPixelSnapping(fill)
+   SetPixelHeight(topEdge, 1)
+   topEdge:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
+   topEdge:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+
+   SetPixelHeight(bottomEdge, 1)
+   bottomEdge:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, 0)
+   bottomEdge:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+
+   SetPixelWidth(leftEdge, 1)
+   leftEdge:SetPoint("TOPLEFT", fill, "TOPLEFT", 0, 0)
+   leftEdge:SetPoint("BOTTOMLEFT", fill, "BOTTOMLEFT", 0, 0)
+
+   SetPixelWidth(rightEdge, 1)
+   rightEdge:SetPoint("TOPRIGHT", fill, "TOPRIGHT", 0, 0)
+   rightEdge:SetPoint("BOTTOMRIGHT", fill, "BOTTOMRIGHT", 0, 0)
+
+   local edges = { topEdge, bottomEdge, leftEdge, rightEdge }
+   for _, edge in ipairs(edges) do
+      StopPixelSnapping(edge)
+   end
+
+   return {
+      fill = fill,
+      SetBounds = function(_, topLeftTarget, topLeftPoint, x1, y1, bottomRightTarget, bottomRightPoint, x2, y2)
+         fill:ClearAllPoints()
+         fill:SetPoint("TOPLEFT", topLeftTarget, topLeftPoint, x1, y1)
+         fill:SetPoint("BOTTOMRIGHT", bottomRightTarget, bottomRightPoint, x2, y2)
+      end,
+      SetColors = function(_, bg, border)
+         fill:SetColorTexture(UnpackColor(bg))
+         for _, edge in ipairs(edges) do
+            edge:SetColorTexture(UnpackColor(border))
+         end
+      end,
+      SetShown = function(_, shown)
+         fill:SetShown(shown)
+         for _, edge in ipairs(edges) do
+            edge:SetShown(shown)
+         end
+      end,
+   }
+end
+
 local function SaveBackdrop(frame)
    if not frame.GetBackdrop then
       return nil
@@ -114,15 +205,68 @@ local function RestoreBackdrop(frame, saved)
    end
 end
 
+local FONT_BUMP = 1
+
+local function BumpRegionFont(region)
+   if not (region and region.GetFont and region.SetFont) then
+      return
+   end
+   local path, size, flags = region:GetFont()
+   if not (path and size) or region.uwuBumpedSize == size then
+      return
+   end
+   region.uwuOrigFont = { path, size, flags }
+   local targetSize = size + FONT_BUMP
+   region:SetFont(path, targetSize, flags)
+   region.uwuBumpedSize = select(2, region:GetFont()) or targetSize
+end
+
+local function RestoreRegionFont(region)
+   if region and region.uwuOrigFont and region.SetFont then
+      region:SetFont(unpack(region.uwuOrigFont))
+      region.uwuOrigFont = nil
+      region.uwuBumpedSize = nil
+   end
+end
+
+local function WalkFonts(frame, fn)
+   if not frame then
+      return
+   end
+   if frame.GetObjectType and frame:GetObjectType() == "EditBox" then
+      fn(frame)
+   end
+   if frame.GetRegions then
+      for _, region in ipairs({ frame:GetRegions() }) do
+         if region.GetObjectType and region:GetObjectType() == "FontString" then
+            fn(region)
+         end
+      end
+   end
+   if frame.GetChildren then
+      for _, child in ipairs({ frame:GetChildren() }) do
+         WalkFonts(child, fn)
+      end
+   end
+end
+
+UWU.BumpFont = BumpRegionFont
+
 local function WrapRelease(widget, unskinFn)
+   widget.uwuReleaseCallbacks = widget.uwuReleaseCallbacks or {}
+   table.insert(widget.uwuReleaseCallbacks, unskinFn)
+
    if widget.uwuReleaseWrapped then
       return
    end
    widget.uwuReleaseWrapped = true
    local origRelease = widget.OnRelease
    widget.OnRelease = function(self, ...)
-      if self.uwuSkinned then
-         unskinFn(self)
+      local cbs = self.uwuReleaseCallbacks
+      if cbs then
+         for _, fn in ipairs(cbs) do
+            fn(self)
+         end
       end
       if origRelease then
          return origRelease(self, ...)
@@ -157,6 +301,7 @@ local function SyncTabButton(tab)
       else
          text:SetTextColor(UnpackColor(T.textSecondary))
       end
+      BumpRegionFont(text)
    end
 
    if tab.selected then
@@ -189,11 +334,6 @@ local function SyncTabGroupTabs(widget)
             tab.uwuUnderline:SetPoint("BOTTOMLEFT", 4, 1)
             tab.uwuUnderline:SetPoint("BOTTOMRIGHT", -4, 1)
 
-            local hl = tab:GetHighlightTexture()
-            if hl then
-               hl:SetAlpha(0)
-            end
-
             tab:HookScript("OnEnter", function(self)
                self.uwuHovered = true
                if widget.uwuSkinned then
@@ -207,6 +347,19 @@ local function SyncTabGroupTabs(widget)
                end
             end)
          end
+
+         local hl = tab.GetHighlightTexture and tab:GetHighlightTexture()
+         if hl then
+            if not tab.uwuSkinHighlightTex and hl.GetTexture then
+               tab.uwuSkinHighlightTex = hl:GetTexture()
+            end
+            if hl.SetTexture then
+               hl:SetTexture(nil)
+            end
+            hl:SetAlpha(0)
+            hl:Hide()
+         end
+
          tab.uwuOverlay:Show()
          SyncTabButton(tab)
       end
@@ -240,6 +393,9 @@ local function SkinTabGroup(widget)
       end
 
       WrapRelease(widget, function(self)
+         if not self.uwuSkinned then
+            return
+         end
          RestoreBackdrop(self.border, self.uwuSkin.borderBackdrop)
          if self.tabs then
             for _, tab in ipairs(self.tabs) do
@@ -247,8 +403,11 @@ local function SkinTabGroup(widget)
                   tab.uwuOverlay:Hide()
                   tab.uwuUnderline:Hide()
                end
-               local hl = tab:GetHighlightTexture()
+               local hl = tab.GetHighlightTexture and tab:GetHighlightTexture()
                if hl then
+                  if tab.uwuSkinHighlightTex and tab.SetHighlightTexture then
+                     tab:SetHighlightTexture(tab.uwuSkinHighlightTex, "ADD")
+                  end
                   hl:SetAlpha(1)
                end
             end
@@ -280,6 +439,9 @@ local function SkinInlineGroup(widget)
    end
 
    WrapRelease(widget, function(self)
+      if not self.uwuSkinned then
+         return
+      end
       RestoreBackdrop(border, self.uwuSkin.borderBackdrop)
       if self.titletext and self.uwuSkin.titleColor then
          self.titletext:SetTextColor(unpack(self.uwuSkin.titleColor))
@@ -376,6 +538,9 @@ local function SkinCheckBox(widget)
 
       widget.uwuCheckBox:Show()
       WrapRelease(widget, function(self)
+         if not self.uwuSkinned then
+            return
+         end
          if self.checkbg then
             self.checkbg:SetAlpha(1)
          end
@@ -399,30 +564,52 @@ local function SkinCheckBox(widget)
 end
 
 local function SyncButton(widget)
-   local overlay = widget.uwuButtonBg
-   if not overlay then
+   local surface = widget.uwuSurface
+   if not surface then
       return
    end
 
    if widget.disabled then
-      ApplyFlatBackdrop(overlay, T.bgSurface, T.borderSubtle)
+      surface:SetColors(T.bgSurface, T.borderSubtle)
       if widget.text then
          widget.text:SetTextColor(UnpackColor(T.textDisabled))
       end
    elseif widget.uwuPrimary then
       local bg = widget.uwuHovered and T.accent or T.accentMuted
       local border = widget.uwuHovered and T.accentHover or T.accent
-      ApplyFlatBackdrop(overlay, bg, border)
+      surface:SetColors(bg, border)
       if widget.text then
          widget.text:SetTextColor(UnpackColor(T.textPrimary))
       end
    else
       local bg = widget.uwuHovered and T.bgHover or T.bgElevated
       local border = widget.uwuHovered and T.accent or T.borderStrong
-      ApplyFlatBackdrop(overlay, bg, border)
+      surface:SetColors(bg, border)
       if widget.text then
          widget.text:SetTextColor(UnpackColor(T.textPrimary))
       end
+   end
+   BumpRegionFont(widget.text)
+end
+
+local function SavePoints(region)
+   if not (region and region.GetNumPoints) then
+      return nil
+   end
+   local pts = {}
+   for i = 1, region:GetNumPoints() do
+      pts[i] = { region:GetPoint(i) }
+   end
+   return pts
+end
+
+local function RestorePoints(region, pts)
+   if not (region and pts and region.ClearAllPoints) then
+      return
+   end
+   region:ClearAllPoints()
+   for _, pt in ipairs(pts) do
+      region:SetPoint(unpack(pt))
    end
 end
 
@@ -430,53 +617,54 @@ local function SkinButtonFrame(btn, isPrimary)
    if not btn then
       return nil
    end
-   local hidden = {}
+   local faded = {}
    local name = btn.GetName and btn:GetName()
    for _, key in ipairs({ "Left", "Middle", "Right" }) do
-      SetShownSaved(btn[key] or (name and _G[name .. key]), false, hidden)
+      SetAlphaSaved(btn[key] or (name and _G[name .. key]), 0, faded)
    end
    for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
       if btn[getter] then
-         local tex = btn[getter](btn)
-         if tex and tex.SetAlpha then
-            tex:SetAlpha(0)
-         end
+         SetAlphaSaved(btn[getter](btn), 0, faded)
       end
    end
 
-   if not btn.uwuButtonBg then
-      local bg = CreateFrame("Frame", nil, btn, "BackdropTemplate")
-      bg:SetAllPoints()
-      bg:SetFrameLevel(math.max(0, btn:GetFrameLevel() - 1))
-      btn.uwuButtonBg = bg
+   if not btn.uwuSurface then
+      local surface = CreateFlatSurface(btn)
+      surface:SetBounds(btn, "TOPLEFT", 0, -1, btn, "BOTTOMRIGHT", -8, 1)
+      btn.uwuSurface = surface
    end
-   btn.uwuButtonBg:Show()
+   btn.uwuSurface:SetShown(true)
+
+   local fs = btn.GetFontString and btn:GetFontString()
+   local textPoints = SavePoints(fs)
+   if fs and fs.ClearAllPoints then
+      fs:ClearAllPoints()
+      fs:SetPoint("TOPLEFT", btn, "TOPLEFT", 8, -1)
+      fs:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", -16, 1)
+   end
 
    if isPrimary then
-      ApplyFlatBackdrop(btn.uwuButtonBg, T.accentMuted, T.accent)
+      btn.uwuSurface:SetColors(T.accentMuted, T.accent)
    else
-      ApplyFlatBackdrop(btn.uwuButtonBg, T.bgElevated, T.borderStrong)
+      btn.uwuSurface:SetColors(T.bgElevated, T.borderStrong)
    end
-   return hidden
+   return { faded = faded, textPoints = textPoints }
 end
 
-local function UnSkinButtonFrame(btn, hidden)
+local function UnSkinButtonFrame(btn, saved)
    if not btn then
       return
    end
-   if hidden then
-      RestoreRegions(hidden)
-   end
-   for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
-      if btn[getter] then
-         local tex = btn[getter](btn)
-         if tex and tex.SetAlpha then
-            tex:SetAlpha(1)
-         end
+   if saved then
+      if saved.faded then
+         RestoreAlphas(saved.faded)
+      end
+      if saved.textPoints and btn.GetFontString then
+         RestorePoints(btn:GetFontString(), saved.textPoints)
       end
    end
-   if btn.uwuButtonBg then
-      btn.uwuButtonBg:Hide()
+   if btn.uwuSurface then
+      btn.uwuSurface:SetShown(false)
    end
 end
 
@@ -486,10 +674,8 @@ local function SkinButton(widget)
 
    if not widget.uwuSkinned then
       widget.uwuSkinned = true
-      widget.uwuSkin = {
-         hidden = SkinButtonFrame(widget.frame, widget.uwuPrimary),
-      }
-      widget.uwuButtonBg = widget.frame.uwuButtonBg
+      widget.uwuSkin = SkinButtonFrame(widget.frame, widget.uwuPrimary)
+      widget.uwuSurface = widget.frame.uwuSurface
 
       if not widget.uwuButtonHooks then
          widget.uwuButtonHooks = true
@@ -518,7 +704,10 @@ local function SkinButton(widget)
       end
 
       WrapRelease(widget, function(self)
-         UnSkinButtonFrame(self.frame, self.uwuSkin.hidden)
+         if not self.uwuSkinned then
+            return
+         end
+         UnSkinButtonFrame(self.frame, self.uwuSkin)
          if self.text then
             self.text:SetTextColor(1, 0.82, 0)
          end
@@ -601,6 +790,9 @@ local function SkinSlider(widget)
       end
 
       WrapRelease(widget, function(self)
+         if not self.uwuSkinned then
+            return
+         end
          RestoreBackdrop(self.slider, self.uwuSkin.sliderBackdrop)
          RestoreBackdrop(self.editbox, self.uwuSkin.editBackdrop)
          if self.slider.uwuFill then
@@ -640,40 +832,41 @@ local function SkinEditBox(widget)
    local editbox = widget.editbox
    widget.uwuSkin = {
       hidden = HideInputChrome(editbox),
-      buttonHidden = SkinButtonFrame(widget.button, true),
+      buttonSaved = SkinButtonFrame(widget.button, true),
       labelColor = widget.label and { widget.label:GetTextColor() },
    }
 
-   if not editbox.uwuBg then
-      local bg = CreateFrame("Frame", nil, editbox, "BackdropTemplate")
-      bg:SetPoint("TOPLEFT", -4, 0)
-      bg:SetPoint("BOTTOMRIGHT", 2, 0)
-      bg:SetFrameLevel(math.max(0, editbox:GetFrameLevel() - 1))
-      editbox.uwuBg = bg
+   if not editbox.uwuSurface then
+      local surface = CreateFlatSurface(editbox)
+      surface:SetBounds(editbox, "TOPLEFT", -4, 0, editbox, "BOTTOMRIGHT", -8, 0)
+      editbox.uwuSurface = surface
 
       editbox:HookScript("OnEditFocusGained", function()
          if widget.uwuSkinned then
-            ApplyFlatBackdrop(bg, T.bgElevated, T.accent)
+            surface:SetColors(T.bgElevated, T.accent)
          end
       end)
       editbox:HookScript("OnEditFocusLost", function()
          if widget.uwuSkinned then
-            ApplyFlatBackdrop(bg, T.bgElevated, T.borderSubtle)
+            surface:SetColors(T.bgElevated, T.borderSubtle)
          end
       end)
    end
-   editbox.uwuBg:Show()
-   ApplyFlatBackdrop(editbox.uwuBg, T.bgElevated, T.borderSubtle)
+   editbox.uwuSurface:SetShown(true)
+   editbox.uwuSurface:SetColors(T.bgElevated, T.borderSubtle)
    editbox:SetTextColor(UnpackColor(T.textPrimary))
    if widget.label then
       widget.label:SetTextColor(UnpackColor(T.textPrimary))
    end
 
    WrapRelease(widget, function(self)
+      if not self.uwuSkinned then
+         return
+      end
       RestoreRegions(self.uwuSkin.hidden)
-      UnSkinButtonFrame(self.button, self.uwuSkin.buttonHidden)
-      if self.editbox.uwuBg then
-         self.editbox.uwuBg:Hide()
+      UnSkinButtonFrame(self.button, self.uwuSkin.buttonSaved)
+      if self.editbox.uwuSurface then
+         self.editbox.uwuSurface:SetShown(false)
       end
       if self.label and self.uwuSkin.labelColor then
          self.label:SetTextColor(unpack(self.uwuSkin.labelColor))
@@ -689,11 +882,12 @@ local function SkinDropdown(widget)
    end
 
    -- Handles both standard AceGUI Dropdown (`widget.dropdown`) and SharedMediaWidgets (`widget.frame.DLeft`)
-   local isLSM = widget.frame and widget.frame.DLeft ~= nil
+   local boxHost = widget.frame
+   local isLSM = boxHost and boxHost.DLeft ~= nil
+   local surfaceHost = (not isLSM and widget.dropdown) or boxHost
    widget.uwuSkinned = true
 
    local hidden = {}
-   local boxHost = widget.frame
    if isLSM then
       SetShownSaved(boxHost.DLeft, false, hidden)
       SetShownSaved(boxHost.DMiddle, false, hidden)
@@ -707,23 +901,40 @@ local function SkinDropdown(widget)
 
    local label = widget.label or (boxHost and boxHost.label)
    local text = widget.text or (boxHost and boxHost.text)
+   local arrowBtn = isLSM and boxHost.dropButton or widget.button
+   local leftOffset = (isLSM and boxHost.displayButton) and 45 or 0
+
    widget.uwuSkin = {
       hidden = hidden,
       labelColor = label and { label:GetTextColor() },
+      arrowPoints = SavePoints(arrowBtn),
+      textPoints = SavePoints(text),
       pulloutBackdrop = widget.pullout and SaveBackdrop(widget.pullout.frame),
       lsmDropBackdrop = widget.dropdown and isLSM and SaveBackdrop(widget.dropdown),
+      displayBackdrop = isLSM and boxHost.displayButton and SaveBackdrop(boxHost.displayButton),
    }
 
-   if not boxHost.uwuDropBg then
-      local bg = CreateFrame("Frame", nil, boxHost, "BackdropTemplate")
-      bg:SetHeight(24)
-      bg:SetPoint("BOTTOMLEFT", boxHost, "BOTTOMLEFT", isLSM and boxHost.displayButton and 45 or 0, 1)
-      bg:SetPoint("BOTTOMRIGHT", boxHost, "BOTTOMRIGHT", 0, 1)
-      bg:SetFrameLevel(math.max(0, boxHost:GetFrameLevel() - 1))
-      boxHost.uwuDropBg = bg
+   if surfaceHost then
+      if not surfaceHost.uwuSurface then
+         surfaceHost.uwuSurface = CreateFlatSurface(surfaceHost)
+      end
+      surfaceHost.uwuSurface:SetBounds(
+         boxHost, "BOTTOMLEFT", leftOffset, 25,
+         boxHost, "BOTTOMRIGHT", -8, 1
+      )
+      surfaceHost.uwuSurface:SetShown(true)
+      surfaceHost.uwuSurface:SetColors(T.bgElevated, T.borderSubtle)
    end
-   boxHost.uwuDropBg:Show()
-   ApplyFlatBackdrop(boxHost.uwuDropBg, T.bgElevated, T.borderSubtle)
+
+   if arrowBtn and arrowBtn.ClearAllPoints then
+      arrowBtn:ClearAllPoints()
+      arrowBtn:SetPoint("RIGHT", boxHost, "BOTTOMRIGHT", -10, 13)
+   end
+   if text and text.ClearAllPoints then
+      text:ClearAllPoints()
+      text:SetPoint("LEFT", boxHost, "BOTTOMLEFT", leftOffset + 10, 13)
+      text:SetPoint("RIGHT", boxHost, "BOTTOMRIGHT", -36, 13)
+   end
 
    if label then
       label:SetTextColor(UnpackColor(T.textPrimary))
@@ -737,12 +948,20 @@ local function SkinDropdown(widget)
    if isLSM and widget.dropdown then
       ApplyFlatBackdrop(widget.dropdown, T.bgElevated, T.borderStrong)
    end
+   if isLSM and boxHost.displayButton then
+      ApplyFlatBackdrop(boxHost.displayButton, T.bgElevated, T.borderSubtle)
+   end
 
    WrapRelease(widget, function(self)
-      RestoreRegions(self.uwuSkin.hidden)
-      if boxHost.uwuDropBg then
-         boxHost.uwuDropBg:Hide()
+      if not self.uwuSkinned then
+         return
       end
+      RestoreRegions(self.uwuSkin.hidden)
+      if surfaceHost and surfaceHost.uwuSurface then
+         surfaceHost.uwuSurface:SetShown(false)
+      end
+      RestorePoints(arrowBtn, self.uwuSkin.arrowPoints)
+      RestorePoints(text, self.uwuSkin.textPoints)
       if label and self.uwuSkin.labelColor then
          label:SetTextColor(unpack(self.uwuSkin.labelColor))
       end
@@ -751,6 +970,9 @@ local function SkinDropdown(widget)
       end
       if isLSM and self.dropdown then
          RestoreBackdrop(self.dropdown, self.uwuSkin.lsmDropBackdrop)
+      end
+      if isLSM and boxHost.displayButton then
+         RestoreBackdrop(boxHost.displayButton, self.uwuSkin.displayBackdrop)
       end
       self.uwuSkinned = nil
       self.uwuSkin = nil
@@ -778,6 +1000,9 @@ local function SkinHeading(widget)
    end
 
    WrapRelease(widget, function(self)
+      if not self.uwuSkinned then
+         return
+      end
       for _, line in ipairs({ self.left, self.right }) do
          if line then
             line:SetHeight(8)
@@ -813,6 +1038,9 @@ local function SkinScrollFrame(widget)
    end
 
    WrapRelease(widget, function(self)
+      if not self.uwuSkinned then
+         return
+      end
       local th = self.scrollbar and self.scrollbar:GetThumbTexture()
       if th and self.uwuSkin.thumbTex then
          th:SetTexture(self.uwuSkin.thumbTex)
@@ -835,18 +1063,31 @@ local function SkinWidgetTree(widget)
       SkinInlineGroup(widget)
    elseif wtype == "ScrollFrame" then
       SkinScrollFrame(widget)
-   elseif wtype == "CheckBox" or wtype == "radio" then
+   elseif wtype == "CheckBox" or wtype == "radio" or (type(wtype) == "string" and wtype:match("CheckBox$")) then
       SkinCheckBox(widget)
-   elseif wtype == "Button" then
+   elseif wtype == "Button" or wtype == "UWU-LargeTextButton" then
       SkinButton(widget)
    elseif wtype == "Slider" then
       SkinSlider(widget)
-   elseif wtype == "EditBox" then
+   elseif wtype == "EditBox" or (type(wtype) == "string" and wtype:match("EditBox$")) then
       SkinEditBox(widget)
-   elseif wtype == "Dropdown" or (type(wtype) == "string" and wtype:match("^LSM30_")) then
+   elseif wtype == "Dropdown" or (type(wtype) == "string" and (wtype:match("Dropdown$") or wtype:match("^LSM30_"))) then
       SkinDropdown(widget)
    elseif wtype == "Heading" then
       SkinHeading(widget)
+   end
+
+   if widget.frame and not widget.uwuIsRootContent then
+      WalkFonts(widget.frame, BumpRegionFont)
+      if not widget.uwuFontBumped then
+         widget.uwuFontBumped = true
+         WrapRelease(widget, function(self)
+            if self.uwuFontBumped then
+               WalkFonts(self.frame, RestoreRegionFont)
+               self.uwuFontBumped = nil
+            end
+         end)
+      end
    end
 
    if widget.children then
@@ -920,6 +1161,7 @@ local function GetOrCreateNavButton(index)
    btn.label:SetPoint("RIGHT", -8, 0)
    btn.label:SetJustifyH("LEFT")
    btn.label:SetWordWrap(false)
+   BumpRegionFont(btn.label)
 
    btn:SetScript("OnEnter", function(self)
       self.hovered = true
@@ -1046,11 +1288,13 @@ local function CreateShellFrame()
    title:SetPoint("LEFT", headerAccent, "RIGHT", 10, 0)
    title:SetText("Unusual WoW Utils")
    title:SetTextColor(UnpackColor(T.textPrimary))
+   BumpRegionFont(title)
 
    local version = header:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
    version:SetPoint("BOTTOMLEFT", title, "BOTTOMRIGHT", 8, 1)
    version:SetText("v" .. (C_AddOns.GetAddOnMetadata(addonName, "Version") or "1.0"))
    version:SetTextColor(UnpackColor(T.textSecondary))
+   BumpRegionFont(version)
 
    local headerRule = header:CreateTexture(nil, "ARTWORK")
    headerRule:SetHeight(2)
@@ -1069,6 +1313,7 @@ local function CreateShellFrame()
    closeBtn.glyph:SetPoint("CENTER", 0, 1)
    closeBtn.glyph:SetText("×")
    closeBtn.glyph:SetTextColor(UnpackColor(T.textSecondary))
+   BumpRegionFont(closeBtn.glyph)
    closeBtn:SetScript("OnEnter", function(self)
       self.bg:SetColorTexture(UnpackColor(T.bgHover))
       self.glyph:SetTextColor(UnpackColor(T.accentHover))
@@ -1112,6 +1357,7 @@ local function CreateShellFrame()
 
    -- Right Content Container (AceGUI SimpleGroup)
    contentGroup = LibStub("AceGUI-3.0"):Create("SimpleGroup")
+   contentGroup.uwuIsRootContent = true
    contentGroup.frame:SetParent(frame)
    contentGroup.frame:ClearAllPoints()
    contentGroup.frame:SetPoint("TOPLEFT", navPanel, "TOPRIGHT", CONTENT_PADDING, -CONTENT_PADDING)

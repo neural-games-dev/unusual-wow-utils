@@ -458,7 +458,7 @@ UWU:AddModuleChunk("AutoDungeonQueue", function()
             },
             openFinder = {
                order = 2,
-               name = "Open Dungeon Finder",
+               name = "Open Finder",
                desc = "Open or close the Dungeon Finder window.",
                type = "execute",
                func = function()

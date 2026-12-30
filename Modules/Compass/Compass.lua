@@ -886,7 +886,7 @@ UWU:AddModuleChunk("Compass", function()
                   name = "Hide Degrees",
                   desc = "Hide the heading in degrees. The frame gets shorter to fit.",
                   type = "toggle",
-                  width = "half",
+                  width = 0.7,
                   hidden = function()
                      return db.style ~= "bars"
                   end,
