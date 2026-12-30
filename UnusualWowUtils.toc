@@ -9,8 +9,9 @@
 # 3rd party libs
 Libs.xml
 
-# Module registry + enable/disable settings (must load before the modules)
+# Module registry + super frame + enable/disable settings (must load before the modules)
 Core.lua
+SuperFrame.lua
 
 # Combat Interface Manager (same load order as its original TOC)
 Modules\CombatInterfaceManager\CombatInterfaceManager.lua

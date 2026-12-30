@@ -67,6 +67,91 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    end
 
    --## ======================================================================
+   --## EMBEDDED MATERIAL THEME HELPERS
+   --## ======================================================================
+   local function StyleFlatButton(btn, isPrimary)
+      local T = UWU.THEME
+      if not T then
+         return
+      end
+      for _, key in ipairs({ "Left", "Middle", "Right" }) do
+         if btn[key] then
+            btn[key]:Hide()
+         end
+      end
+      for _, getter in ipairs({ "GetNormalTexture", "GetPushedTexture", "GetDisabledTexture", "GetHighlightTexture" }) do
+         local tex = btn[getter] and btn[getter](btn)
+         if tex and tex.SetAlpha then
+            tex:SetAlpha(0)
+         end
+      end
+
+      local bg = CreateFrame("Frame", nil, btn, "BackdropTemplate")
+      bg:SetAllPoints()
+      bg:SetFrameLevel(math.max(0, btn:GetFrameLevel() - 1))
+      bg:SetBackdrop(T.backdrop)
+
+      local function ApplyState(hovered)
+         local enabled = btn:IsEnabled()
+         local cBg, cBorder
+         if not enabled then
+            cBg, cBorder = T.bgSurface, T.borderSubtle
+         elseif isPrimary then
+            cBg = hovered and T.accent or T.accentMuted
+            cBorder = hovered and T.accentHover or T.accent
+         else
+            cBg = hovered and T.bgHover or T.bgElevated
+            cBorder = hovered and T.accent or T.borderStrong
+         end
+         bg:SetBackdropColor(cBg[1], cBg[2], cBg[3], cBg[4] or 1)
+         bg:SetBackdropBorderColor(cBorder[1], cBorder[2], cBorder[3], cBorder[4] or 1)
+         local fs = btn:GetFontString()
+         if fs then
+            local tc = enabled and T.textPrimary or T.textDisabled
+            fs:SetTextColor(tc[1], tc[2], tc[3], 1)
+         end
+      end
+
+      ApplyState(false)
+      btn:HookScript("OnEnter", function()
+         ApplyState(true)
+      end)
+      btn:HookScript("OnLeave", function()
+         ApplyState(false)
+      end)
+      hooksecurefunc(btn, "SetEnabled", function()
+         ApplyState(btn:IsMouseOver())
+      end)
+   end
+
+   local function StyleFlatEditBox(box)
+      local T = UWU.THEME
+      if not T then
+         return
+      end
+      for _, key in ipairs({ "Left", "Middle", "Mid", "Right" }) do
+         if box[key] then
+            box[key]:Hide()
+         end
+      end
+      local bg = CreateFrame("Frame", nil, box, "BackdropTemplate")
+      bg:SetPoint("TOPLEFT", -4, 0)
+      bg:SetPoint("BOTTOMRIGHT", 2, 0)
+      bg:SetFrameLevel(math.max(0, box:GetFrameLevel() - 1))
+      bg:SetBackdrop(T.backdrop)
+      bg:SetBackdropColor(T.bgElevated[1], T.bgElevated[2], T.bgElevated[3], 1)
+      bg:SetBackdropBorderColor(T.borderSubtle[1], T.borderSubtle[2], T.borderSubtle[3], 1)
+      box:SetTextColor(T.textPrimary[1], T.textPrimary[2], T.textPrimary[3], 1)
+
+      box:HookScript("OnEditFocusGained", function()
+         bg:SetBackdropBorderColor(T.accent[1], T.accent[2], T.accent[3], 1)
+      end)
+      box:HookScript("OnEditFocusLost", function()
+         bg:SetBackdropBorderColor(T.borderSubtle[1], T.borderSubtle[2], T.borderSubtle[3], 1)
+      end)
+   end
+
+   --## ======================================================================
    --## LIST ROWS
    --## ======================================================================
    local function HexBox_OnTextChanged(self, userInput)
@@ -147,6 +232,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       row.hexBox:SetScript("OnEnterPressed", row.hexBox.ClearFocus)
       row.copyButton.hexBox = row.hexBox
       row.hexBox.copyButton = row.copyButton
+
+      if view.mode == "standalone" and UWU.THEME then
+         StyleFlatButton(row.copyButton, false)
+         StyleFlatEditBox(row.hexBox)
+      end
 
       row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
       row.name:SetJustifyH("LEFT")
@@ -230,10 +320,20 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
          row.selected = row:CreateTexture(nil, "BACKGROUND")
          row.selected:SetAllPoints()
-         row.selected:SetColorTexture(1, 0.82, 0, 0.18)
+         if view.mode == "standalone" and UWU.THEME then
+            local T = UWU.THEME
+            row.selected:SetColorTexture(T.bgActive[1], T.bgActive[2], T.bgActive[3], 1)
+            row.indicator = row:CreateTexture(nil, "ARTWORK")
+            row.indicator:SetWidth(2)
+            row.indicator:SetPoint("TOPLEFT", 0, -2)
+            row.indicator:SetPoint("BOTTOMLEFT", 0, 2)
+            row.indicator:SetColorTexture(T.accent[1], T.accent[2], T.accent[3], 1)
+         else
+            row.selected:SetColorTexture(1, 0.82, 0, 0.18)
+         end
 
          row.label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
-         row.label:SetPoint("LEFT", 4, 0)
+         row.label:SetPoint("LEFT", 6, 0)
          row.label:SetJustifyH("LEFT")
          row.label:SetWordWrap(false)
 
@@ -241,7 +341,13 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          row.count:SetPoint("RIGHT", -4, 0)
          row.label:SetPoint("RIGHT", row.count, "LEFT", -4, 0)
 
-         row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+         if view.mode == "standalone" and UWU.THEME then
+            local hl = row:CreateTexture(nil, "HIGHLIGHT")
+            hl:SetAllPoints()
+            hl:SetColorTexture(UWU.THEME.bgHover[1], UWU.THEME.bgHover[2], UWU.THEME.bgHover[3], 0.8)
+         else
+            row:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+         end
          row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
          row:SetScript("OnClick", SidebarRow_OnClick)
          row.built = true
@@ -251,6 +357,9 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       row.label:SetText(entry.label)
       row.count:SetText(entry.count or "")
       row.selected:SetShown(entry.key == view.selectedFilter)
+      if row.indicator then
+         row.indicator:SetShown(entry.key == view.selectedFilter)
+      end
 
       if entry.key == "new" then
          row.label:SetTextColor(0.6, 0.6, 0.6)
@@ -557,6 +666,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          view:Refresh()
       end)
       view.searchBox = searchBox
+
+      if opts.mode == "standalone" and UWU.THEME then
+         StyleFlatButton(primaryButton, true)
+         StyleFlatEditBox(searchBox)
+      end
 
       local counter = hostFrame:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
       counter:SetPoint("BOTTOMRIGHT", -(sideInset + 16), opts.counterBottomOffset or 9)

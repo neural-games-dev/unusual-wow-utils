@@ -1,14 +1,119 @@
--- Tests for Core.lua's consolidated super frame, vertical tabs & slash routing (pure Lua, no WoW API).
+-- Tests for Core.lua + SuperFrame.lua: custom Material Goth-Punk shell, nav rail,
+-- smart-toggle slash routing, and scoped reversible AceGUI skinning (pure Lua, no WoW API).
 -- Run from the repo root: lua tests/Core_test.lua
+
+local function MakeRegion(initialTex)
+   local r = { shown = true, alpha = 1, tex = initialTex, color = { 1, 1, 1, 1 }, text = "" }
+   function r:Show() self.shown = true end
+   function r:Hide() self.shown = false end
+   function r:SetShown(v) self.shown = v and true or false end
+   function r:IsShown() return self.shown end
+   function r:SetAlpha(a) self.alpha = a end
+   function r:GetAlpha() return self.alpha end
+   function r:SetPoint() end
+   function r:SetAllPoints() end
+   function r:ClearAllPoints() end
+   function r:SetSize() end
+   function r:SetWidth() end
+   function r:SetHeight() end
+   function r:SetJustifyH() end
+   function r:SetWordWrap() end
+   function r:SetText(t) self.text = t or "" end
+   function r:GetText() return self.text end
+   function r:SetTexture(t) self.tex = t end
+   function r:GetTexture() return self.tex end
+   function r:SetTexCoord() end
+   function r:SetColorTexture(cr, cg, cb, ca) self.color = { cr, cg, cb, ca or 1 } end
+   function r:SetVertexColor(cr, cg, cb, ca) self.color = { cr, cg, cb, ca or 1 } end
+   function r:SetTextColor(cr, cg, cb, ca) self.color = { cr, cg, cb, ca or 1 } end
+   function r:GetTextColor() return self.color[1], self.color[2], self.color[3], self.color[4] end
+   return r
+end
+
+local function MakeFrame(kind, name, parent)
+   local f = {
+      kind = kind,
+      name = name,
+      parent = parent,
+      shown = false,
+      width = 100,
+      height = 100,
+      level = 1,
+      strata = "MEDIUM",
+      scripts = {},
+      hooks = {},
+      regions = {},
+   }
+   function f:Show() self.shown = true end
+   function f:Hide()
+      self.shown = false
+      if self.scripts.OnHide then self.scripts.OnHide(self) end
+   end
+   function f:IsShown() return self.shown end
+   function f:SetParent(p) self.parent = p end
+   function f:SetPoint() end
+   function f:ClearAllPoints() end
+   function f:SetAllPoints() end
+   function f:SetSize(w, h) self.width, self.height = w, h end
+   function f:SetWidth(w) self.width = w end
+   function f:SetHeight(h) self.height = h end
+   function f:GetWidth() return self.width end
+   function f:GetHeight() return self.height end
+   function f:SetFrameStrata(s) self.strata = s end
+   function f:GetFrameStrata() return self.strata end
+   function f:SetFrameLevel(l) self.level = l end
+   function f:GetFrameLevel() return self.level end
+   function f:SetToplevel(v) self.toplevel = v end
+   function f:SetClampedToScreen(v) self.clamped = v end
+   function f:SetMovable(v) self.movable = v end
+   function f:SetResizable(v) self.resizable = v end
+   function f:SetResizeBounds(mw, mh, xw, xh) self.minW, self.minH, self.maxW, self.maxH = mw, mh, xw, xh end
+   function f:EnableMouse() end
+   function f:EnableMouseWheel() end
+   function f:RegisterForDrag() end
+   function f:Raise() self.raised = true end
+   function f:SetScrollChild(c) self.scrollChild = c end
+   function f:SetVerticalScroll(v) self.vScroll = v end
+   function f:GetVerticalScroll() return self.vScroll or 0 end
+   function f:SetBackdrop(b) self.backdrop = b end
+   function f:GetBackdrop() return self.backdrop end
+   function f:SetBackdropColor(r, g, b, a) self.backdropColor = { r, g, b, a } end
+   function f:GetBackdropColor() local c = self.backdropColor or { 0, 0, 0, 1 }; return c[1], c[2], c[3], c[4] end
+   function f:SetBackdropBorderColor(r, g, b, a) self.borderColor = { r, g, b, a } end
+   function f:GetBackdropBorderColor() local c = self.borderColor or { 1, 1, 1, 1 }; return c[1], c[2], c[3], c[4] end
+   function f:RegisterEvent() end
+   function f:UnregisterEvent() end
+   function f:SetScript(ev, fn) self.scripts[ev] = fn end
+   function f:HookScript(ev, fn)
+      self.hooks[ev] = self.hooks[ev] or {}
+      table.insert(self.hooks[ev], fn)
+   end
+   function f:CreateTexture()
+      local t = MakeRegion()
+      table.insert(self.regions, t)
+      return t
+   end
+   function f:CreateFontString()
+      local fs = MakeRegion()
+      table.insert(self.regions, fs)
+      return fs
+   end
+   return f
+end
 
 local function Setup(isForever)
    local registeredTables = {}
    local blizAdded = {}
    local statusTables = {}
    local notifications = {}
-   local openFrames = {}
+   local registryCallbacks = {}
+   local createdFrames = {}
+   local contentChildrenFactory
    local eventFrame
    local spellKnown = not isForever
+
+   UISpecialFrames = {}
+   _G.UWU_SuperFrame = nil
 
    local function GetStatus(appName)
       statusTables[appName] = statusTables[appName] or {}
@@ -16,15 +121,9 @@ local function Setup(isForever)
    end
 
    local dialog = {
-      OpenFrames = openFrames,
-      openedCount = 0,
-      closedCount = 0,
+      OpenFrames = {},
+      opened = {},
    }
-
-   function dialog:SetDefaultSize(appName, w, h)
-      local s = GetStatus(appName)
-      s.width, s.height = w, h
-   end
 
    function dialog:SelectGroup(appName, key, subKey)
       local s = GetStatus(appName)
@@ -32,10 +131,10 @@ local function Setup(isForever)
       s.groups.selected = key
       s.lastSubKey = subKey
       if subKey ~= nil then
-         statusTables[appName .. ":" .. key] = statusTables[appName .. ":" .. key] or {}
-         local sub = statusTables[appName .. ":" .. key]
-         sub.groups = sub.groups or {}
-         sub.groups.selected = subKey
+         local k = appName .. ":" .. key
+         statusTables[k] = statusTables[k] or {}
+         statusTables[k].groups = statusTables[k].groups or {}
+         statusTables[k].groups.selected = subKey
       end
    end
 
@@ -48,49 +147,43 @@ local function Setup(isForever)
       return GetStatus(appName)
    end
 
-   function dialog:Open(appName)
-      self.openedCount = self.openedCount + 1
-      local widget = {
-         frame = {
-            strata = "FULLSCREEN_DIALOG",
-            hooks = {},
-            GetRegions = function() return {} end,
-            GetFrameLevel = function() return 100 end,
-            GetFrameStrata = function(self) return self.strata end,
-            SetFrameStrata = function(self, s) self.strata = s end,
-            SetBackdropColor = function() end,
-            SetBackdropBorderColor = function() end,
-            HookScript = function(self, name, fn)
-               self.hooks[name] = self.hooks[name] or {}
-               table.insert(self.hooks[name], fn)
-            end,
-         },
-         titletext = {
-            GetText = function() return "Unusual WoW Utils" end,
-            SetAlpha = function() end,
-         },
-         EnableResize = function(self, enabled)
-            self.resizable = enabled
-         end,
-      }
-      openFrames[appName] = widget
-   end
-
-   function dialog:FeedGroup() end
-
-   function dialog:Close(appName)
-      self.closedCount = self.closedCount + 1
-      local widget = openFrames[appName]
-      openFrames[appName] = nil
-      if widget and widget.frame.hooks.OnHide then
-         for _, fn in ipairs(widget.frame.hooks.OnHide) do
-            fn(widget.frame)
+   function dialog:Open(appName, container, key)
+      table.insert(self.opened, { appName = appName, container = container, key = key })
+      if container and contentChildrenFactory then
+         container:ReleaseChildren()
+         for _, child in ipairs(contentChildrenFactory()) do
+            table.insert(container.children, child)
          end
       end
    end
 
+   function dialog:FeedGroup() end
+
+   function dialog:Close() end
+
    function dialog:AddToBlizOptions(appName, title, category, pathKey)
       table.insert(blizAdded, { appName = appName, title = title, category = category, pathKey = pathKey })
+   end
+
+   local function MakeContentGroup()
+      local f = MakeFrame("Frame")
+      local grp = {
+         type = "SimpleGroup",
+         frame = f,
+         children = {},
+      }
+      function grp:SetWidth(w) self.frame:SetWidth(w) end
+      function grp:SetHeight(h) self.frame:SetHeight(h) end
+      function grp:DoLayout() self.laidOut = (self.laidOut or 0) + 1 end
+      function grp:ReleaseChildren()
+         for _, child in ipairs(self.children) do
+            if child.OnRelease then
+               child:OnRelease()
+            end
+         end
+         self.children = {}
+      end
+      return grp
    end
 
    local libs = {
@@ -101,6 +194,11 @@ local function Setup(isForever)
             end,
          },
          RegisterWidgetType = function() end,
+         Create = function(_, wtype)
+            if wtype == "SimpleGroup" then
+               return MakeContentGroup()
+            end
+         end,
       },
       ["AceConfig-3.0"] = {
          RegisterOptionsTable = function(_, appName, options)
@@ -108,8 +206,14 @@ local function Setup(isForever)
          end,
       },
       ["AceConfigRegistry-3.0"] = {
+         RegisterCallback = function(_, _, fn)
+            table.insert(registryCallbacks, fn)
+         end,
          NotifyChange = function(_, appName)
             table.insert(notifications, appName)
+            for _, fn in ipairs(registryCallbacks) do
+               fn("ConfigTableChange", appName)
+            end
          end,
       },
       ["AceConfigDialog-3.0"] = dialog,
@@ -125,7 +229,9 @@ local function Setup(isForever)
    WOW_PROJECT_ID = 1
    WOW_PROJECT_CAMELOT = nil
    C_AddOns = {
-      GetAddOnMetadata = function() return "Notes" end,
+      GetAddOnMetadata = function(_, field)
+         return field == "Version" and "1.0" or "Notes"
+      end,
       IsAddOnLoaded = function() return false end,
    }
    IsPlayerSpell = function(id)
@@ -150,14 +256,16 @@ local function Setup(isForever)
          return table.unpack(res)
       end
    end
-   CreateFrame = function()
-      eventFrame = {
-         events = {},
-         RegisterEvent = function(self, ev) self.events[ev] = true end,
-         UnregisterEvent = function(self, ev) self.events[ev] = nil end,
-         SetScript = function(self, name, fn) self[name] = fn end,
-      }
-      return eventFrame
+   CreateFrame = function(kind, name, parent)
+      local f = MakeFrame(kind, name, parent)
+      if not eventFrame then
+         eventFrame = f
+      end
+      if name then
+         _G[name] = f
+      end
+      table.insert(createdFrames, f)
+      return f
    end
    UnusualWowUtilsDB = nil
 
@@ -165,7 +273,8 @@ local function Setup(isForever)
    print = function() end
    local UWU = {}
    assert(loadfile("Core.lua"))("UnusualWowUtils", UWU)
-   eventFrame:OnEvent("ADDON_LOADED", "UnusualWowUtils")
+   assert(loadfile("SuperFrame.lua"))("UnusualWowUtils", UWU)
+   eventFrame.scripts.OnEvent(eventFrame, "ADDON_LOADED", "UnusualWowUtils")
    print = realPrint
 
    return {
@@ -177,25 +286,28 @@ local function Setup(isForever)
       notifications = notifications,
       eventFrame = eventFrame,
       setSpellKnown = function(known) spellKnown = known end,
+      setContentChildren = function(fn) contentChildrenFactory = fn end,
    }
 end
 
 local T = {}
 
-function T.test_super_frame_tree_and_bliz_options()
+function T.test_super_frame_shell_and_bliz_options()
    local env = Setup(false)
-   local root = env.registeredTables.UnusualWowUtils
-   assert(root and root.childGroups == "tree")
-   assert(root.args[env.UWU.MAIN_GROUP_KEY].order == 0)
-
-   local status = env.statusTables.UnusualWowUtils
-   assert(status.width == env.UWU.SUPER_WIDTH and status.height == env.UWU.SUPER_HEIGHT)
-   assert(status.groups.treewidth == env.UWU.TREE_WIDTH)
-   assert(status.groups.treesizable == false)
+   assert(env.UWU.THEME and env.UWU.THEME.accent)
+   assert(env.registeredTables.UnusualWowUtils.args[env.UWU.MAIN_GROUP_KEY].order == 0)
 
    -- Blizzard Options gets the standalone main page without wrapping a second tree
    assert(#env.blizAdded == 1)
    assert(env.blizAdded[1].appName == env.UWU.BLIZ_MAIN_APP and env.blizAdded[1].pathKey == nil)
+
+   -- Opening creates UWU_SuperFrame on HIGH strata with resize bounds & UISpecialFrames
+   env.UWU:OpenSettings()
+   local shell = _G.UWU_SuperFrame
+   assert(shell and shell:IsShown())
+   assert(shell:GetFrameStrata() == "HIGH" and shell.resizable == true)
+   assert(shell.minW == 620 and shell.minH == 520)
+   assert(UISpecialFrames[#UISpecialFrames] == "UWU_SuperFrame")
 end
 
 function T.test_module_registration_order_and_bliz_subcategories()
@@ -212,8 +324,7 @@ function T.test_module_registration_order_and_bliz_subcategories()
    assert(args.ChatTabCycler.order < args.Compass.order)
    assert(args.Compass.order < args.ObviousStatuses.order)
 
-   env.eventFrame:OnEvent("PLAYER_LOGIN")
-   -- 1 main Bliz entry + 3 loaded modules with options
+   env.eventFrame.scripts.OnEvent(env.eventFrame, "PLAYER_LOGIN")
    assert(#env.blizAdded == 4)
    assert(env.blizAdded[2].pathKey == "ChatTabCycler")
    assert(env.blizAdded[3].pathKey == "Compass")
@@ -223,91 +334,119 @@ end
 function T.test_smart_toggle_and_slash_uwu()
    local env = Setup(false)
    env.UWU:RegisterModuleOptions("ObviousStatuses", { type = "group", args = {} })
-   env.UWU:RegisterModuleOptions("Compass", { type = "group", args = {} })
+   env.UWU.modules.ObviousStatuses.status = "loaded"
 
-   -- /uwu when closed opens the super frame on the main tab at HIGH strata
+   -- /uwu when closed opens the super frame on the main tab
    SlashCmdList.UNUSUALWOWUTILS("")
-   local openWidget = env.dialog.OpenFrames.UnusualWowUtils
-   assert(openWidget ~= nil)
-   assert(openWidget.resizable == false)
-   assert(openWidget.frame:GetFrameStrata() == "HIGH")
-   assert(env.statusTables.UnusualWowUtils.groups.selected == env.UWU.MAIN_GROUP_KEY)
+   assert(env.UWU:IsOptionsOpen())
+   assert(env.UWU.SuperFrame:GetSelectedKey() == env.UWU.MAIN_GROUP_KEY)
 
    -- /os while on main tab switches to ObviousStatuses without closing
    env.UWU:ToggleSettings("ObviousStatuses")
-   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil)
-   assert(env.statusTables.UnusualWowUtils.groups.selected == "ObviousStatuses")
-   assert(env.dialog.closedCount == 0)
+   assert(env.UWU:IsOptionsOpen())
+   assert(env.UWU.SuperFrame:GetSelectedKey() == "ObviousStatuses")
 
-   -- /os again while already focused on ObviousStatuses closes the super frame and restores strata
+   -- /os again while focused on ObviousStatuses closes the super frame
    env.UWU:ToggleSettings("ObviousStatuses")
-   assert(env.dialog.OpenFrames.UnusualWowUtils == nil)
-   assert(openWidget.frame:GetFrameStrata() == "FULLSCREEN_DIALOG")
-   assert(env.dialog.closedCount == 1)
+   assert(not env.UWU:IsOptionsOpen())
 
    -- /os when closed opens directly to ObviousStatuses
    env.UWU:ToggleSettings("ObviousStatuses")
-   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil)
-   assert(env.statusTables.UnusualWowUtils.groups.selected == "ObviousStatuses")
+   assert(env.UWU:IsOptionsOpen())
+   assert(env.UWU.SuperFrame:GetSelectedKey() == "ObviousStatuses")
 
    -- /uwu while on ObviousStatuses switches back to main tab
    SlashCmdList.UNUSUALWOWUTILS("")
-   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil)
-   assert(env.statusTables.UnusualWowUtils.groups.selected == env.UWU.MAIN_GROUP_KEY)
+   assert(env.UWU:IsOptionsOpen())
+   assert(env.UWU.SuperFrame:GetSelectedKey() == env.UWU.MAIN_GROUP_KEY)
 
    -- /uwu again while on main tab closes it
    SlashCmdList.UNUSUALWOWUTILS("")
-   assert(env.dialog.OpenFrames.UnusualWowUtils == nil)
-   assert(env.dialog.closedCount == 2)
-end
-
-function T.test_open_settings_forwards_subtabs_and_never_closes()
-   local env = Setup(false)
-   env.UWU:RegisterModuleOptions("FavoriteColorsManager", { type = "group", childGroups = "tab", args = {} })
-
-   env.UWU:OpenSettings("FavoriteColorsManager", "help")
-   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil)
-   assert(env.statusTables.UnusualWowUtils.groups.selected == "FavoriteColorsManager")
-   assert(env.statusTables.UnusualWowUtils.lastSubKey == "help")
-
-   -- Repeat OpenSettings keeps it open
-   env.UWU:OpenSettings("FavoriteColorsManager", "help")
-   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil and env.dialog.closedCount == 0)
+   assert(not env.UWU:IsOptionsOpen())
 end
 
 function T.test_toggle_settings_with_subtab_switches_then_closes()
    local env = Setup(false)
    env.UWU:RegisterModuleOptions("FavoriteColorsManager", { type = "group", childGroups = "tab", args = {} })
+   env.UWU.modules.FavoriteColorsManager.status = "loaded"
 
-   -- Opening via /fcm focuses FavoriteColorsManager -> favorites
+   -- /fcm opens FavoriteColorsManager -> favorites
    env.UWU:ToggleSettings("FavoriteColorsManager", "favorites")
-   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil)
-   assert(env.statusTables.UnusualWowUtils.groups.selected == "FavoriteColorsManager")
-   assert(env.statusTables["UnusualWowUtils:FavoriteColorsManager"].groups.selected == "favorites")
+   assert(env.UWU:IsOptionsOpen())
+   assert(env.UWU.SuperFrame:GetSelectedKey() == "FavoriteColorsManager")
+   assert(env.UWU.SuperFrame:GetSelectedSubKey() == "favorites")
 
-   -- If another sub-tab is active, ToggleSettings switches to favorites instead of closing
-   env.UWU:OpenSettings("FavoriteColorsManager", "general")
-   env.UWU:ToggleSettings("FavoriteColorsManager", "favorites")
-   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil and env.dialog.closedCount == 0)
-   assert(env.statusTables["UnusualWowUtils:FavoriteColorsManager"].groups.selected == "favorites")
+   -- /fcm help switches to help and never closes
+   env.UWU:OpenSettings("FavoriteColorsManager", "help")
+   assert(env.UWU:IsOptionsOpen())
+   assert(env.UWU.SuperFrame:GetSelectedSubKey() == "help")
+   env.UWU:OpenSettings("FavoriteColorsManager", "help")
+   assert(env.UWU:IsOptionsOpen())
 
-   -- Calling ToggleSettings again while already on favorites closes the super frame
+   -- /fcm while on help switches back to favorites instead of closing
    env.UWU:ToggleSettings("FavoriteColorsManager", "favorites")
-   assert(env.dialog.OpenFrames.UnusualWowUtils == nil and env.dialog.closedCount == 1)
+   assert(env.UWU:IsOptionsOpen())
+   assert(env.UWU.SuperFrame:GetSelectedSubKey() == "favorites")
+
+   -- /fcm again while already on favorites closes the super frame
+   env.UWU:ToggleSettings("FavoriteColorsManager", "favorites")
+   assert(not env.UWU:IsOptionsOpen())
 end
 
 function T.test_forever_availability_hides_and_reveals_mbt()
    local env = Setup(true)
    env.UWU:RegisterModuleOptions("MobileBankingTimer", { type = "group", args = {} })
+   env.UWU.modules.MobileBankingTimer.status = "loaded"
 
-   env.eventFrame:OnEvent("PLAYER_LOGIN")
-   assert(#env.blizAdded == 1) -- only main page, spell 83958 not known yet
+   env.eventFrame.scripts.OnEvent(env.eventFrame, "PLAYER_LOGIN")
+   assert(#env.blizAdded == 1)
    assert(env.UWU.rootOptions.args.MobileBankingTimer.hidden() == true)
 
    env.setSpellKnown(true)
-   env.eventFrame:OnEvent("SPELLS_CHANGED")
+   env.eventFrame.scripts.OnEvent(env.eventFrame, "SPELLS_CHANGED")
    assert(#env.blizAdded == 2 and env.blizAdded[2].pathKey == "MobileBankingTimer")
    assert(env.UWU.rootOptions.args.MobileBankingTimer.hidden() == false)
+end
+
+function T.test_scoped_acegui_skinning_restores_on_release()
+   local env = Setup(false)
+   local btnFrame = MakeFrame("Button")
+   local normalTex = MakeRegion("BlizNormal")
+   btnFrame.Left, btnFrame.Middle, btnFrame.Right = MakeRegion(), MakeRegion(), MakeRegion()
+   function btnFrame:GetNormalTexture() return normalTex end
+   local btnText = MakeRegion()
+   btnText:SetText("Reload UI")
+   local buttonWidget = { type = "Button", frame = btnFrame, text = btnText }
+
+   local cbFrame = MakeFrame("Button")
+   local checkWidget = {
+      type = "CheckBox",
+      frame = cbFrame,
+      checkbg = MakeRegion(),
+      check = MakeRegion(),
+      highlight = MakeRegion(),
+      text = MakeRegion(),
+      checked = true,
+   }
+
+   env.setContentChildren(function()
+      return { buttonWidget, checkWidget }
+   end)
+
+   env.UWU:OpenSettings()
+   assert(buttonWidget.uwuSkinned == true and buttonWidget.uwuPrimary == true)
+   assert(btnFrame.Left:IsShown() == false and normalTex:GetAlpha() == 0)
+   assert(btnFrame.uwuButtonBg:IsShown() == true)
+
+   assert(checkWidget.uwuSkinned == true)
+   assert(checkWidget.checkbg:GetAlpha() == 0 and checkWidget.uwuCheckBox:IsShown() == true)
+
+   -- Closing UWU_SuperFrame releases children and restores pooled AceGUI state cleanly
+   env.UWU.SuperFrame:Close()
+   assert(buttonWidget.uwuSkinned == nil and btnFrame.Left:IsShown() == true and normalTex:GetAlpha() == 1)
+   assert(btnFrame.uwuButtonBg:IsShown() == false)
+   assert(checkWidget.uwuSkinned == nil and checkWidget.checkbg:GetAlpha() == 1)
+   assert(checkWidget.uwuCheckBox:IsShown() == false)
 end
 
 local passed, failed = 0, 0

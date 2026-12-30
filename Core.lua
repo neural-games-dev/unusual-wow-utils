@@ -15,9 +15,6 @@ UWU.moduleOrder = {}
 UWU.SETTINGS_CATEGORY = "Unusual WoW Utils"
 UWU.MAIN_GROUP_KEY = "modules"
 UWU.BLIZ_MAIN_APP = addonName .. "Bliz"
-UWU.SUPER_WIDTH = 720
-UWU.SUPER_HEIGHT = 670
-UWU.TREE_WIDTH = 215
 
 -- WoW Forever runs the retail client & API with its own interface numbers (16000+), so it's told apart by those.
 -- Its WOW_PROJECT_CAMELOT is checked too, in case a later build changes the numbering.
@@ -195,10 +192,13 @@ BINDING_NAME_COMPASS_TOGGLE = "Compass: Toggle Visibility"
 
 local KEY_BINDINGS_ICON = "Interface\\Icons\\INV_Misc_Key_03"
 
--- Opens the game's Key Bindings with `searchText` prefilled in the Settings search box.
--- Used by the /uwu key buttons, which never grey out since bindings exist even while a module is disabled.
+-- Closes the super frame and opens the game's Key Bindings with `searchText` prefilled in the
+-- Settings search box. Used by the /uwu key buttons, which never grey out since bindings exist
+-- even while a module is disabled.
 local function OpenKeyBindings(searchText)
-   LibStub("AceConfigDialog-3.0"):Close(addonName)
+   if UWU.SuperFrame then
+      UWU.SuperFrame:Close()
+   end
    Settings.OpenToCategory(Settings.KEYBINDINGS_CATEGORY_ID)
 
    -- prefill the Settings search (next frame, once the panel has finished opening)
@@ -436,19 +436,13 @@ function UWU:RegisterSettings()
    local dialog = LibStub("AceConfigDialog-3.0")
 
    aceConfig:RegisterOptionsTable(addonName, self.rootOptions)
-   dialog:SetDefaultSize(addonName, self.SUPER_WIDTH, self.SUPER_HEIGHT)
-
-   local status = dialog:GetStatusTable(addonName)
-   status.groups = status.groups or {}
-   status.groups.treewidth = self.TREE_WIDTH
-   status.groups.treesizable = false
 
    -- Options > AddOns keeps its single-page main entry without nesting a second tree inside Blizzard's panel
    aceConfig:RegisterOptionsTable(self.BLIZ_MAIN_APP, mainGroup)
    dialog:AddToBlizOptions(self.BLIZ_MAIN_APP, UWU.SETTINGS_CATEGORY)
 end
 
--- Attaches a module's AceConfig group table into the unified super frame's left tree.
+-- Attaches a module's AceConfig group table into the unified super frame's navigation rail.
 -- Safe to call at chunk load time or later inside AceAddon OnInitialize.
 function UWU:RegisterModuleOptions(key, moduleOptions)
    local mod = self.modules[key]
@@ -474,41 +468,36 @@ function UWU:NotifyOptionsChange()
 end
 
 function UWU:GetOptionsFrameWidget()
-   return LibStub("AceConfigDialog-3.0").OpenFrames[addonName]
+   return self.SuperFrame and self.SuperFrame:GetWidget() or nil
 end
 
 function UWU:IsOptionsOpen()
-   return self:GetOptionsFrameWidget() ~= nil
+   return self.SuperFrame ~= nil and self.SuperFrame:IsShown()
 end
 
 function UWU:OpenSettings(moduleKey, ...)
-   local dialog = LibStub("AceConfigDialog-3.0")
-   local targetKey = moduleKey or self.MAIN_GROUP_KEY
-   local isOpen = dialog.OpenFrames[addonName] ~= nil
-
-   dialog:SelectGroup(addonName, targetKey, ...)
-   if not isOpen then
-      dialog:Open(addonName)
+   if self.SuperFrame then
+      self.SuperFrame:Open(moduleKey or self.MAIN_GROUP_KEY, ...)
    end
 end
 
 function UWU:ToggleSettings(moduleKey, ...)
-   local dialog = LibStub("AceConfigDialog-3.0")
-   local targetKey = moduleKey or self.MAIN_GROUP_KEY
-   local status = dialog:GetStatusTable(addonName)
-   local currentKey = status.groups and status.groups.selected
-   local subKey = select(1, ...)
-   local matchesSub = true
-
-   if subKey ~= nil then
-      local subStatus = dialog:GetStatusTable(addonName, { targetKey })
-      matchesSub = (subStatus.groups and subStatus.groups.selected) == subKey
+   if not self.SuperFrame then
+      return
    end
 
-   if dialog.OpenFrames[addonName] and currentKey == targetKey and matchesSub and select("#", ...) <= 1 then
-      dialog:Close(addonName)
+   local targetKey = moduleKey or self.MAIN_GROUP_KEY
+   local subKey = select(1, ...)
+   local matchesSub = subKey == nil or self.SuperFrame:GetSelectedSubKey() == subKey
+
+   if self.SuperFrame:IsShown()
+      and self.SuperFrame:GetSelectedKey() == targetKey
+      and matchesSub
+      and select("#", ...) <= 1
+   then
+      self.SuperFrame:Close()
    else
-      self:OpenSettings(targetKey, ...)
+      self.SuperFrame:Open(targetKey, ...)
    end
 end
 
@@ -590,151 +579,6 @@ SlashCmdList["UNUSUALWOWUTILS"] = function(msg)
    end
 
    UWU:ToggleSettings()
-end
-
--- Windows that can't be resized, however they're opened (/uwu or any module slash command).
--- Ace turns resizing back on whenever it reuses this pooled window for anything else.
-local FIXED_SIZE_WINDOWS = {
-   [addonName] = true,
-}
-
--- WoW Forever's own windows (e.g. the color picker) have a bronze dialog border, but Ace draws its windows
--- with older textures that stay grey there. So on Forever, our window gets the game's border & title plate
--- (the color picker's templates & border layout) while it's open. Ace reuses its windows for other
--- options (and other addons), so its own look is put back when it closes.
-local ACE_HEADER_TEXTURE = 131080 -- Interface\DialogFrame\UI-DialogBox-Header, Ace's title plate
-
-local function IsOurWindow(appName)
-   return appName == addonName
-end
-
-local function UsesForeverDialogLook()
-   local GetTemplateInfo = C_XMLUtil and C_XMLUtil.GetTemplateInfo
-   return UWU.IS_FOREVER and GetTemplateInfo ~= nil
-      and GetTemplateInfo("DialogBorderTemplate") ~= nil and GetTemplateInfo("DialogHeaderTemplate") ~= nil
-end
-
--- shows or hides Ace's own border, background & title plate (the window itself stays)
-local function SetAceLookShown(widget, shown)
-   local frame = widget.frame
-   local alpha = shown and 1 or 0
-   frame:SetBackdropColor(0, 0, 0, alpha) -- Ace's colors
-   frame:SetBackdropBorderColor(1, 1, 1, alpha)
-   for _, region in ipairs({ frame:GetRegions() }) do
-      if region:IsObjectType("Texture") and region:GetTexture() == ACE_HEADER_TEXTURE then
-         region:SetAlpha(alpha)
-      end
-   end
-   widget.titletext:SetAlpha(alpha)
-end
-
-local function RestoreAceLook(frame)
-   local look = frame.uwuForeverLook
-   if look and look:IsShown() then
-      look:Hide()
-      SetAceLookShown(frame.obj, true)
-   end
-end
-
-local function ApplyForeverDialogLook(widget)
-   local frame = widget.frame
-   local look = frame.uwuForeverLook
-
-   -- made once per Ace window, then reused whenever that window shows one of ours
-   if not look then
-      look = CreateFrame("Frame", nil, frame)
-      look:SetAllPoints()
-      look.layoutType = ColorPickerFrame.layoutType -- read by the border as it's made, as the picker's is
-      look.Border = CreateFrame("Frame", nil, look, "DialogBorderTemplate")
-      if look.Border:GetNumPoints() == 0 then
-         look.Border:SetAllPoints()
-      end
-      look.Header = CreateFrame("Frame", nil, look, "DialogHeaderTemplate")
-      if look.Header:GetNumPoints() == 0 then
-         look.Header:SetPoint("TOP", 0, 12)
-      end
-      frame.uwuForeverLook = look
-      frame:HookScript("OnHide", RestoreAceLook)
-   end
-
-   -- under the window's contents (which sit a level above the window), with the title plate on top
-   local level = frame:GetFrameLevel()
-   look:SetFrameLevel(level)
-   look.Border:SetFrameLevel(level)
-   look.Header:SetFrameLevel(level + 5)
-
-   local title = widget.titletext:GetText() or ""
-   if look.Header.Setup then
-      look.Header:Setup(title)
-   else
-      look.Header.Text:SetText(title)
-   end
-
-   look:Show()
-   SetAceLookShown(widget, false)
-end
-
-local function SetWidgetStrata(widget, strata)
-   if widget.frame and widget.frame.SetFrameStrata then
-      widget.frame:SetFrameStrata(strata)
-   end
-   if widget.children then
-      for _, child in ipairs(widget.children) do
-         SetWidgetStrata(child, strata)
-      end
-   end
-end
-
-local function RestoreFrameStrata(frame)
-   if frame.uwuPrevStrata then
-      if frame.obj then
-         SetWidgetStrata(frame.obj, frame.uwuPrevStrata)
-      else
-         frame:SetFrameStrata(frame.uwuPrevStrata)
-      end
-      frame.uwuPrevStrata = nil
-   end
-end
-
-local aceConfigDialog = LibStub("AceConfigDialog-3.0")
-
-hooksecurefunc(aceConfigDialog, "Open", function(dialog, appName, container)
-   local widget = not container and dialog.OpenFrames[appName]
-   if not widget then
-      return
-   end
-
-   if FIXED_SIZE_WINDOWS[appName] then
-      widget:EnableResize(false)
-   end
-
-   if IsOurWindow(appName) then
-      if UsesForeverDialogLook() then
-         ApplyForeverDialogLook(widget)
-      end
-
-      -- Lower our super frame from Ace's FULLSCREEN_DIALOG to HIGH so Blizzard context menus
-      -- (MenuUtil), StaticPopups, ColorPickerFrame, and Ace dropdowns render above it.
-      local frame = widget.frame
-      if frame.SetFrameStrata and frame:GetFrameStrata() ~= "HIGH" then
-         frame.uwuPrevStrata = frame:GetFrameStrata()
-         SetWidgetStrata(widget, "HIGH")
-         if not frame.uwuStrataHooked then
-            frame.uwuStrataHooked = true
-            frame:HookScript("OnHide", RestoreFrameStrata)
-         end
-      end
-   end
-end)
-
--- Switching tree tabs or sub-tabs creates/acquires AceGUI containers that default to FULLSCREEN_DIALOG;
--- re-apply HIGH across the fed container subtree so all children inherit HIGH too.
-if aceConfigDialog.FeedGroup then
-   hooksecurefunc(aceConfigDialog, "FeedGroup", function(dialog, appName, _, container, rootframe)
-      if appName == addonName and rootframe and rootframe == dialog.OpenFrames[addonName] and container then
-         SetWidgetStrata(container, "HIGH")
-      end
-   end)
 end
 
 --## ==========================================================================
