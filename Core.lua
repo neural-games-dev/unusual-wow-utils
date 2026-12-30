@@ -279,9 +279,8 @@ UWU:RegisterModule("FavoriteColorsManager", {
    desc = "Keeps up to 100 favorite colors, named & foldered, beside the game's color picker so you can copy their hex codes.",
    slashCommands = { "/fcm" },
    commandHelp = {
-      { "/fcm", "Open or close the manager" },
-      { "/fcm options", "Open or close the options window" },
-      { "/fcm help", "Show how to use the manager (the options window's Help tab)" },
+      { "/fcm", "Open or close the Favorites tab" },
+      { "/fcm help", "Show how to use the manager (the Help sub-tab)" },
    },
 })
 
@@ -498,8 +497,15 @@ function UWU:ToggleSettings(moduleKey, ...)
    local targetKey = moduleKey or self.MAIN_GROUP_KEY
    local status = dialog:GetStatusTable(addonName)
    local currentKey = status.groups and status.groups.selected
+   local subKey = select(1, ...)
+   local matchesSub = true
 
-   if dialog.OpenFrames[addonName] and currentKey == targetKey and select("#", ...) == 0 then
+   if subKey ~= nil then
+      local subStatus = dialog:GetStatusTable(addonName, { targetKey })
+      matchesSub = (subStatus.groups and subStatus.groups.selected) == subKey
+   end
+
+   if dialog.OpenFrames[addonName] and currentKey == targetKey and matchesSub and select("#", ...) <= 1 then
       dialog:Close(addonName)
    else
       self:OpenSettings(targetKey, ...)
@@ -668,7 +674,31 @@ local function ApplyForeverDialogLook(widget)
    SetAceLookShown(widget, false)
 end
 
-hooksecurefunc(LibStub("AceConfigDialog-3.0"), "Open", function(dialog, appName, container)
+local function SetWidgetStrata(widget, strata)
+   if widget.frame and widget.frame.SetFrameStrata then
+      widget.frame:SetFrameStrata(strata)
+   end
+   if widget.children then
+      for _, child in ipairs(widget.children) do
+         SetWidgetStrata(child, strata)
+      end
+   end
+end
+
+local function RestoreFrameStrata(frame)
+   if frame.uwuPrevStrata then
+      if frame.obj then
+         SetWidgetStrata(frame.obj, frame.uwuPrevStrata)
+      else
+         frame:SetFrameStrata(frame.uwuPrevStrata)
+      end
+      frame.uwuPrevStrata = nil
+   end
+end
+
+local aceConfigDialog = LibStub("AceConfigDialog-3.0")
+
+hooksecurefunc(aceConfigDialog, "Open", function(dialog, appName, container)
    local widget = not container and dialog.OpenFrames[appName]
    if not widget then
       return
@@ -678,10 +708,34 @@ hooksecurefunc(LibStub("AceConfigDialog-3.0"), "Open", function(dialog, appName,
       widget:EnableResize(false)
    end
 
-   if IsOurWindow(appName) and UsesForeverDialogLook() then
-      ApplyForeverDialogLook(widget)
+   if IsOurWindow(appName) then
+      if UsesForeverDialogLook() then
+         ApplyForeverDialogLook(widget)
+      end
+
+      -- Lower our super frame from Ace's FULLSCREEN_DIALOG to HIGH so Blizzard context menus
+      -- (MenuUtil), StaticPopups, ColorPickerFrame, and Ace dropdowns render above it.
+      local frame = widget.frame
+      if frame.SetFrameStrata and frame:GetFrameStrata() ~= "HIGH" then
+         frame.uwuPrevStrata = frame:GetFrameStrata()
+         SetWidgetStrata(widget, "HIGH")
+         if not frame.uwuStrataHooked then
+            frame.uwuStrataHooked = true
+            frame:HookScript("OnHide", RestoreFrameStrata)
+         end
+      end
    end
 end)
+
+-- Switching tree tabs or sub-tabs creates/acquires AceGUI containers that default to FULLSCREEN_DIALOG;
+-- re-apply HIGH across the fed container subtree so all children inherit HIGH too.
+if aceConfigDialog.FeedGroup then
+   hooksecurefunc(aceConfigDialog, "FeedGroup", function(dialog, appName, _, container, rootframe)
+      if appName == addonName and rootframe and rootframe == dialog.OpenFrames[addonName] and container then
+         SetWidgetStrata(container, "HIGH")
+      end
+   end)
+end
 
 --## ==========================================================================
 --## START UP

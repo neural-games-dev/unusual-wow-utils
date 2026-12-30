@@ -72,7 +72,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
                intro = {
                   order = 1,
                   name = "Keeps up to 100 favorite colors beside the game's color picker, so you can copy "
-                     .. "their hex codes into it. Type /fcm to open the manager on its own.\n",
+                     .. "their hex codes into it. Type /fcm to open the Favorites tab directly.\n",
                   type = "description",
                   width = "full",
                },
@@ -103,7 +103,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          "Save Current saves the picker's color as a new favorite.",
       },
       {
-         "On its own (/fcm)",
+         "Favorites tab (/fcm)",
          "Click a color square to change that color. Cancel puts the old one back.",
          "Add picks a new color. Its picker stays open until you click Okay or Cancel.",
       },
@@ -118,8 +118,8 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          "Good to know",
          "Up to " .. Store.MAX_FAVORITES .. " favorites per profile. Each profile starts with a Classes folder; "
             .. "resetting the profile brings it back.",
-         "Drag the title bar to move the manager, or its corner to resize it.",
-         "/fcm opens the manager, /fcm options the options, /fcm help this tab.",
+         "When docked to the color picker, drag the title bar to move the manager, or its corner to resize it.",
+         "/fcm opens the Favorites tab, /fcm help opens this tab.",
       },
    }
 
@@ -137,10 +137,25 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
+   options.args.favorites = {
+      name = "Favorites",
+      type = "group",
+      order = 2,
+      args = {
+         manager = {
+            order = 1,
+            name = "",
+            type = "description",
+            dialogControl = "UWU-FCMManager",
+            width = "full",
+         },
+      },
+   }
+
    options.args.help = {
       name = "Help",
       type = "group",
-      order = 2,
+      order = 3,
       args = helpArgs,
    }
 
@@ -174,14 +189,46 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    --## COLOR PICKER
    --## ======================================================================
    -- Docked mode: the game's color picker was opened by someone else (another addon or a game setting);
-   -- the manager sits beside it & never opens a picker of its own. Standalone mode: opened with /fcm;
-   -- clicking a swatch (or Add) opens the picker for the manager itself.
+   -- the floating manager sits beside it & never opens a picker of its own. Standalone mode: the embedded
+   -- Favorites tab inside the UwU super frame; clicking a swatch (or Add) opens the picker beside it.
    local DOCK_GAP = 4
    local openingOwn = false -- true only while the manager is calling SetupColorPickerAndShow
    local pickerOwner = nil -- "self" | "other" | nil while the picker is hidden
-   local openedWithPicker = false -- the manager opened by itself with another addon's picker
    local ownAction = nil -- what the manager's own picker is doing: { kind = "add" | "recolor", ... }
+   local savedPickerState = nil -- prior strata, level & anchors of ColorPickerFrame when raised for own picker
    local okayButton = ColorPickerFrame.Footer and ColorPickerFrame.Footer.OkayButton
+
+   local function SavePickerPlacement()
+      if savedPickerState or not ColorPickerFrame.GetFrameStrata then
+         return
+      end
+      local points = {}
+      for i = 1, ColorPickerFrame:GetNumPoints() do
+         points[i] = { ColorPickerFrame:GetPoint(i) }
+      end
+      savedPickerState = {
+         strata = ColorPickerFrame:GetFrameStrata(),
+         level = ColorPickerFrame:GetFrameLevel(),
+         points = points,
+      }
+   end
+
+   local function RestorePickerPlacement()
+      if not savedPickerState then
+         return
+      end
+      local state = savedPickerState
+      savedPickerState = nil
+      ColorPickerFrame:SetFrameStrata(state.strata)
+      ColorPickerFrame:SetFrameLevel(state.level)
+      if #state.points > 0 then
+         local unpackFn = unpack or table.unpack
+         ColorPickerFrame:ClearAllPoints()
+         for _, pt in ipairs(state.points) do
+            ColorPickerFrame:SetPoint(unpackFn(pt))
+         end
+      end
+   end
 
    local function ShowNewFavorite(fav)
       if Window.IsShown() then
@@ -216,15 +263,6 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       ownAction = nil
    end
 
-   local function Overlaps(a, b)
-      local aLeft, aRight, aTop, aBottom = a:GetLeft(), a:GetRight(), a:GetTop(), a:GetBottom()
-      local bLeft, bRight, bTop, bBottom = b:GetLeft(), b:GetRight(), b:GetTop(), b:GetBottom()
-      if not (aLeft and bLeft) then
-         return false
-      end
-      return aLeft < bRight and aRight > bLeft and aBottom < bTop and aTop > bBottom
-   end
-
    -- The picker normally cancels & closes on any mouse-down outside it. The manager's own picker stays
    -- open until the player closes it (Okay, Cancel or Escape), so it stops listening for those clicks;
    -- another addon's picker gets the game's usual behavior back.
@@ -248,24 +286,33 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local function OnOtherPicker()
       DropOwnAction()
       RestorePickerClickAway()
+      RestorePickerPlacement()
 
-      if Window.IsShown() then
-         openedWithPicker = false -- it was already open, so it stays open when the picker closes
-         Window.Open("docked", ColorPickerFrame)
-      elseif FCM.GetProfile().openWithPicker then
-         openedWithPicker = true
-         Window.Open("docked", ColorPickerFrame)
+      if Window.IsDockedShown() or FCM.GetProfile().openWithPicker then
+         Window.OpenDocked(ColorPickerFrame)
       end
    end
 
-   -- the picker is never moved (other addons expect it where it is), so the manager steps aside instead
+   -- the picker opens beside the super frame (at FULLSCREEN_DIALOG strata so it sits above it)
    local function OnOwnPicker()
       KeepOwnPickerOpen()
 
-      local frame = Window.GetFrame()
-      if frame and frame:IsShown() and Overlaps(frame, ColorPickerFrame) then
-         frame:ClearAllPoints()
-         frame:SetPoint("TOPLEFT", ColorPickerFrame, "TOPRIGHT", DOCK_GAP, 0)
+      local widget = UWU.GetOptionsFrameWidget and UWU:GetOptionsFrameWidget()
+      local superFrame = widget and widget.frame
+      if superFrame and superFrame:IsShown() and ColorPickerFrame.SetFrameStrata then
+         SavePickerPlacement()
+         ColorPickerFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+         ColorPickerFrame:SetFrameLevel(superFrame:GetFrameLevel() + 20)
+
+         local right = superFrame:GetRight()
+         local width = ColorPickerFrame:GetWidth()
+         local uiRight = UIParent and UIParent.GetRight and UIParent:GetRight()
+         ColorPickerFrame:ClearAllPoints()
+         if right and width and uiRight and right + DOCK_GAP + width <= uiRight then
+            ColorPickerFrame:SetPoint("TOPLEFT", superFrame, "TOPRIGHT", DOCK_GAP, 0)
+         else
+            ColorPickerFrame:SetPoint("TOPRIGHT", superFrame, "TOPLEFT", -DOCK_GAP, 0)
+         end
       end
    end
 
@@ -291,12 +338,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
 
       if pickerOwner == "other" then
-         if openedWithPicker then
-            Window.Close()
-         else
-            Window.Undock() -- stays where it is, out from under the picker
-         end
-         openedWithPicker = false
+         Window.CloseDocked()
       elseif pickerOwner == "self" and ownAction then
          -- Only Okay keeps the color. Anything else that hides the picker (Cancel, Escape, or an Ace
          -- color option hiding it before setting it up for itself) counts as Cancel. Without an Okay
@@ -313,6 +355,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
 
       RestorePickerClickAway()
+      RestorePickerPlacement()
       pickerOwner = nil
    end
 
@@ -424,17 +467,6 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
-   FCM.ToggleManager = function()
-      if Window.IsShown() then
-         Window.Close()
-      elseif pickerOwner == "other" then
-         openedWithPicker = false -- opened by the player, so it outlives the picker
-         Window.Open("docked", ColorPickerFrame)
-      else
-         Window.Open("standalone")
-      end
-   end
-
    -- The manager's own picker was working on a favorite of the old profile, which isn't shown any more, so
    -- it's closed. After a switch, the old profile gets its color back (as Cancel would). After a copy or
    -- reset, that profile's favorites were just replaced, so nothing is written back.
@@ -466,18 +498,12 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          local command = string.lower(strtrim(msg or ""))
 
          if command == "" then
-            if FCM.ToggleManager then
-               FCM.ToggleManager()
-            else
-               FCM.Print("The manager isn't available yet.")
-            end
+            UWU:ToggleSettings("FavoriteColorsManager", "favorites")
          elseif command == "help" then
             -- always opens (never toggles closed), on the Help tab
             UWU:OpenSettings("FavoriteColorsManager", "help")
-         elseif command == "options" then
-            UWU:ToggleSettings("FavoriteColorsManager")
          else
-            FCM.Print("Use /fcm to open the manager, /fcm options, or /fcm help.")
+            FCM.Print("Use /fcm to open the manager, or /fcm help.")
          end
       end
 

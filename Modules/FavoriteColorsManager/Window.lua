@@ -1,8 +1,9 @@
 -- Wrapped as an Unusual WoW Utils module: this only runs when "FavoriteColorsManager" is enabled.
 --
--- The manager window: a search box & primary button along the top, a folder sidebar on the left and the
--- favorites list on the right. Its position & size are never saved: every opening starts docked to the
--- picker (or centered) at the default size, and it can be dragged & resized until it's closed.
+-- The manager UI: a search box & primary button along the top, a folder sidebar on the left and the
+-- favorites list on the right. Used in two places:
+--   1. Embedded inside the Favorite Colors Manager -> Favorites tab of the UwU super frame (/fcm).
+--   2. As a separate floating window docked beside the game's ColorPickerFrame when another addon opens it.
 local _, UWU = ...
 
 UWU:AddModuleChunk("FavoriteColorsManager", function()
@@ -18,34 +19,51 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local SIDEBAR_WIDTH = 110
    local ROW_HEIGHT = 34
    local SIDEBAR_ROW_HEIGHT = 20
-   local DOCK_GAP = 4 -- between the picker's right edge & the manager
-   local STANDALONE_STRATA = "DIALOG"
-   local FRAME_NAME = "UWU_FavoriteColorsManagerFrame" -- a global name so Escape closes it (UISpecialFrames)
+   local DOCK_GAP = 4 -- between the picker's right edge & the docked window
+   local DOCKED_FRAME_NAME = "UWU_FavoriteColorsManagerFrame" -- global name so Escape closes it (UISpecialFrames)
+   local WIDGET_TYPE = "UWU-FCMManager"
+   local DEFAULT_EMBEDDED_HEIGHT = 480
 
    local PRIMARY_LABELS = { standalone = "Add", docked = "Save Current" }
    local FULL_TOOLTIP = "You have " .. Store.MAX_FAVORITES
       .. " favorites, the most you can keep. Delete one to add another."
 
-   local frame, searchBox, primaryButton, counter
-   local SetTitle -- function(text), set with the frame's look (see CreateWindow)
-   local sidebarBox, listBox
-   local mode -- "standalone" | "docked" | nil while closed
-   local selectedFilter = "all" -- "all", "unfiled" or a folder id
-   local dismissed = false -- closed by the manager itself (see Window.Close)
-   local hiddenAt -- GetTime() of its last hide, to tell an Alt+Z close from others
+   local dockedFrame, dockedView, SetDockedTitle
+   local embeddedViews = {} -- acquired AceGUI widget views
+   local activeView -- whichever view the user interacted with last
+   local dismissed = false -- closed by the manager itself (see Window.CloseDocked)
+   local hiddenAt -- GetTime() of the docked frame's last hide, to tell an Alt+Z close from others
 
    -- defined in the EDITING section, used by the rows
-   local StartEdit, FinishEdit, ShowFavoriteMenu, ShowFolderMenu, ResumePickerClickAway
+   local ShowFavoriteMenu, ShowFolderMenu, PausePickerClickAway, ResumePickerClickAway
 
    -- set by FavoriteColorsManager.lua
    Window.onPrimaryClick = nil -- function()
    Window.onSwatchClick = nil -- function(fav)
-   Window.onClose = nil -- function()
-   Window.onNewFolder = nil -- function(), set below with the folder popups
    Window.onOptionsClick = nil -- function()
 
-   local function GetSearchText()
-      return searchBox and searchBox:GetText() or ""
+   local function GetTargetView()
+      if activeView and activeView.frame and activeView.frame:IsShown() then
+         return activeView
+      end
+      if dockedView and dockedFrame and dockedFrame:IsShown() then
+         return dockedView
+      end
+      for view in pairs(embeddedViews) do
+         if view.frame:IsShown() then
+            return view
+         end
+      end
+      return dockedView
+   end
+
+   local function ForEachView(fn)
+      if dockedView then
+         fn(dockedView)
+      end
+      for view in pairs(embeddedViews) do
+         fn(view)
+      end
    end
 
    --## ======================================================================
@@ -88,13 +106,16 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
    local function Swatch_OnClick(self)
       local row = self:GetParent()
+      activeView = row.view
       if Window.onSwatchClick and row.fav then
          Window.onSwatchClick(row.fav)
       end
    end
 
    -- rows are pooled & reused while scrolling, so their parts are made the first time a row is used
-   local function BuildRow(row)
+   local function BuildRow(view, row)
+      row.view = view
+
       row.swatchBorder = row:CreateTexture(nil, "BACKGROUND")
       row.swatchBorder:SetSize(26, 26)
       row.swatchBorder:SetPoint("LEFT", 4, 0)
@@ -144,21 +165,22 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       -- click the name or description to edit it; right-click for the menu
       row:RegisterForClicks("LeftButtonUp", "RightButtonUp")
       row:SetScript("OnClick", function(self, button)
+         activeView = self.view
          if button == "RightButton" then
-            ShowFavoriteMenu(self)
+            ShowFavoriteMenu(self.view, self)
          elseif self.name:IsMouseOver() then
-            StartEdit(self.fav.id, "name")
+            self.view:StartEdit(self.fav.id, "name")
          elseif self.desc:IsShown() and self.desc:IsMouseOver() then
-            StartEdit(self.fav.id, "desc")
+            self.view:StartEdit(self.fav.id, "desc")
          end
       end)
 
       row.built = true
    end
 
-   local function InitRow(row, fav)
+   local function InitRow(view, row, fav)
       if not row.built then
-         BuildRow(row)
+         BuildRow(view, row)
       end
 
       row.fav = fav
@@ -185,24 +207,27 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    --## SIDEBAR
    --## ======================================================================
    local function SidebarRow_OnClick(self, button)
+      local view = self.view
       local entry = self.entry
+      activeView = view
+
       if button == "RightButton" then
          -- only the player's own folders have a menu
          if type(entry.key) == "number" then
-            ShowFolderMenu(self, entry.key)
+            ShowFolderMenu(view, self, entry.key)
          end
       elseif entry.key == "new" then
-         if Window.onNewFolder then
-            Window.onNewFolder()
-         end
+         view:ShowFolderNamePopup(nil)
       else
-         selectedFilter = entry.key
-         Window.Refresh()
+         view.selectedFilter = entry.key
+         view:Refresh()
       end
    end
 
-   local function InitSidebarRow(row, entry)
+   local function InitSidebarRow(view, row, entry)
       if not row.built then
+         row.view = view
+
          row.selected = row:CreateTexture(nil, "BACKGROUND")
          row.selected:SetAllPoints()
          row.selected:SetColorTexture(1, 0.82, 0, 0.18)
@@ -225,7 +250,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       row.entry = entry
       row.label:SetText(entry.label)
       row.count:SetText(entry.count or "")
-      row.selected:SetShown(entry.key == selectedFilter)
+      row.selected:SetShown(entry.key == view.selectedFilter)
 
       if entry.key == "new" then
          row.label:SetTextColor(0.6, 0.6, 0.6)
@@ -250,108 +275,19 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    end
 
    --## ======================================================================
-   --## EDITING
+   --## EDITING & POPUPS
    --## ======================================================================
-   -- One editor for the whole list (rows are pooled), placed over the name or description being edited.
-   -- Enter or clicking elsewhere saves, Escape cancels. An empty name is refused by the store (reverts).
-   local editor
-
-   local function FindRow(favId)
-      return listBox:FindFrameByPredicate(function(_, data)
-         return data.id == favId
-      end)
-   end
-
-   -- ends the current edit, saving it when `save` is true. Returns whether an edit was open.
-   function FinishEdit(save)
-      if not editor or not editor.favId then
-         return false
-      end
-
-      local favId, field, text = editor.favId, editor.field, editor:GetText()
-      editor.favId = nil -- first, since clearing the focus below runs OnEditFocusLost
-      editor:ClearFocus()
-      editor:Hide()
-
-      if save then
-         Store.UpdateFavorite(FCM.GetProfile(), favId, { [field] = text })
-      end
-      return true
-   end
-
-   local function SaveEdit()
-      if FinishEdit(true) then
-         Window.Refresh()
-      end
-   end
-
-   local function CreateEditor()
-      editor = CreateFrame("EditBox", nil, frame, "InputBoxTemplate")
-      editor:Hide()
-      editor:SetAutoFocus(false)
-      editor:SetScript("OnEnterPressed", SaveEdit)
-      editor:SetScript("OnEditFocusLost", SaveEdit)
-      editor:SetScript("OnEscapePressed", function()
-         FinishEdit(false)
-      end)
-   end
-
-   -- `field` is "name" or "desc"
-   local function PlaceEditor(favId, field)
-      local row = FindRow(favId)
-      if not row then
-         return
-      end
-
-      if not editor then
-         CreateEditor()
-      end
-
-      editor:ClearAllPoints()
-      if field == "name" then
-         editor:SetFontObject("GameFontHighlight")
-         editor:SetHeight(20)
-         editor:SetPoint("LEFT", row.name, "LEFT", -1, 0)
-         editor:SetMaxLetters(60)
-      else
-         editor:SetFontObject("GameFontHighlightSmall")
-         editor:SetHeight(16)
-         if row.desc:IsShown() then
-            editor:SetPoint("LEFT", row.desc, "LEFT", -1, 0)
-         else
-            -- no description yet: where it would be, under the name
-            editor:SetPoint("BOTTOMLEFT", row.swatchBorder, "BOTTOMRIGHT", 7, -3)
-         end
-         editor:SetMaxLetters(120)
-      end
-      editor:SetPoint("RIGHT", row.hexBox, "LEFT", -10, 0)
-      editor:SetFrameLevel(row:GetFrameLevel() + 10)
-
-      editor.favId, editor.field = favId, field
-      editor:SetText(row.fav[field])
-      editor:Show()
-      editor:SetFocus()
-      editor:HighlightText()
-   end
-
-   function StartEdit(favId, field)
-      FinishEdit(true)
-      Window.ShowFavorite(favId) -- scrolls it into view if it isn't
-      -- next frame, once any scrolling (which ends edits) has settled
-      C_Timer.After(0, function()
-         PlaceEditor(favId, field)
-      end)
-   end
-
    -- The game's picker cancels & closes on any mouse-down outside its own frames. The docked manager is
-   -- one of them (see Window.Open), but our right-click menus & popups aren't, so clicking them would
+   -- one of them (see Window.OpenDocked), but our right-click menus & popups aren't, so clicking them would
    -- close the picker (and the manager with it). While any of them is open, that's paused.
    local pauseCount = 0
    local clickAwayPaused = false
 
-   local function PausePickerClickAway()
+   function PausePickerClickAway()
       pauseCount = pauseCount + 1
-      if pauseCount == 1 and frame:GetParent() == ColorPickerFrame and ColorPickerFrame:IsShown() then
+      if pauseCount == 1 and dockedFrame and dockedFrame:GetParent() == ColorPickerFrame
+         and ColorPickerFrame:IsShown()
+      then
          ColorPickerFrame:UnregisterEvent("GLOBAL_MOUSE_DOWN")
          clickAwayPaused = true
       end
@@ -368,7 +304,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
-   -- also for the options window (see FavoriteColorsManager.lua); every pause needs a matching resume
+   -- also for the super frame opened from the docked cog (see FavoriteColorsManager.lua)
    Window.PausePickerClickAway = PausePickerClickAway
    Window.ResumePickerClickAway = ResumePickerClickAway
 
@@ -381,6 +317,17 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          end
          generator(ownerRegion, root)
       end)
+   end
+
+   local function RestorePopupLayer(popup)
+      if popup.uwuPrevStrata then
+         popup:SetFrameStrata(popup.uwuPrevStrata)
+         popup.uwuPrevStrata = nil
+      end
+      if popup.uwuPrevLevel then
+         popup:SetFrameLevel(popup.uwuPrevLevel)
+         popup.uwuPrevLevel = nil
+      end
    end
 
    -- `data` is { folderId } to rename that folder, or {} to make a new one
@@ -410,7 +357,8 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       whileDead = true,
       hideOnEscape = true,
       preferredIndex = 3,
-      OnHide = function()
+      OnHide = function(self)
+         RestorePopupLayer(self)
          ResumePickerClickAway()
       end,
    }
@@ -427,56 +375,30 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       whileDead = true,
       hideOnEscape = true,
       preferredIndex = 3,
-      OnHide = function()
+      OnHide = function(self)
+         RestorePopupLayer(self)
          ResumePickerClickAway()
       end,
    }
 
-   -- `folderId` nil makes a new folder
-   -- The popups act on the profile they were opened in. A profile switch, copy or reset closes them anyway
-   -- (Window.ClosePopups), since what they ask about isn't shown any more.
-   local function ShowFolderNamePopup(folderId)
-      local p = FCM.GetProfile()
-      local folder = folderId and Store.GetFolder(p, folderId)
-      local prompt = folder and ("Rename the " .. folder.name .. " folder:") or "Name the new folder:"
-
+   -- Popups triggered from the embedded super frame (FULLSCREEN_DIALOG, level 100+) would otherwise open behind it
+   local function ShowPopupForView(view, which, textArg, data)
       PausePickerClickAway()
-      StaticPopup_Show("UWU_FCM_FOLDER_NAME", prompt, nil, {
-         current = folder and folder.name,
-         submit = function(text)
-            local ok
-            if folderId then
-               ok = Store.RenameFolder(p, folderId, text)
-            else
-               ok = Store.AddFolder(p, text) ~= nil
-            end
-
-            if ok then
-               Window.Refresh()
-            else
-               FCM.Print("A folder needs a name that isn't already used.")
-            end
-         end,
-      })
+      local popup = StaticPopup_Show(which, textArg, nil, data)
+      if popup and view.mode == "standalone" then
+         if popup:GetFrameStrata() ~= "FULLSCREEN_DIALOG" then
+            popup.uwuPrevStrata = popup:GetFrameStrata()
+            popup:SetFrameStrata("FULLSCREEN_DIALOG")
+         end
+         local targetLevel = view.frame:GetFrameLevel() + 50
+         if popup:GetFrameLevel() < targetLevel then
+            popup.uwuPrevLevel = popup:GetFrameLevel()
+            popup:SetFrameLevel(targetLevel)
+         end
+      end
    end
 
-   local function ConfirmDelete(question, deleteFunc)
-      local p = FCM.GetProfile()
-      PausePickerClickAway()
-      StaticPopup_Show("UWU_FCM_CONFIRM_DELETE", question, nil, {
-         confirm = function()
-            deleteFunc(p)
-            Window.Refresh()
-         end,
-      })
-   end
-
-   function Window.ClosePopups()
-      StaticPopup_Hide("UWU_FCM_FOLDER_NAME")
-      StaticPopup_Hide("UWU_FCM_CONFIRM_DELETE")
-   end
-
-   function ShowFavoriteMenu(row)
+   function ShowFavoriteMenu(view, row)
       local fav = row.fav
 
       local function IsInFolder(folderKey)
@@ -492,10 +414,10 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       OpenContextMenu(row, function(_, root)
          root:CreateTitle(fav.name)
          root:CreateButton("Rename", function()
-            StartEdit(fav.id, "name")
+            view:StartEdit(fav.id, "name")
          end)
          root:CreateButton("Edit Description", function()
-            StartEdit(fav.id, "desc")
+            view:StartEdit(fav.id, "desc")
          end)
 
          local moveMenu = root:CreateButton("Move to Folder")
@@ -506,14 +428,18 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
          root:CreateDivider()
          root:CreateButton("Delete", function()
-            ConfirmDelete("Delete " .. fav.name .. "?", function(p)
-               Store.DeleteFavorite(p, fav.id)
-            end)
+            local p = FCM.GetProfile()
+            ShowPopupForView(view, "UWU_FCM_CONFIRM_DELETE", "Delete " .. fav.name .. "?", {
+               confirm = function()
+                  Store.DeleteFavorite(p, fav.id)
+                  Window.Refresh()
+               end,
+            })
          end)
       end)
    end
 
-   function ShowFolderMenu(sidebarRow, folderId)
+   function ShowFolderMenu(view, sidebarRow, folderId)
       local folder = Store.GetFolder(FCM.GetProfile(), folderId)
       if not folder then
          return
@@ -522,22 +448,32 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       OpenContextMenu(sidebarRow, function(_, root)
          root:CreateTitle(folder.name)
          root:CreateButton("Rename", function()
-            ShowFolderNamePopup(folderId)
+            view:ShowFolderNamePopup(folderId)
          end)
          root:CreateButton("Delete", function()
-            ConfirmDelete("Delete the " .. folder.name .. " folder? Its colors move to Unfiled.", function(p)
-               Store.DeleteFolder(p, folderId)
-            end)
+            local p = FCM.GetProfile()
+            ShowPopupForView(
+               view,
+               "UWU_FCM_CONFIRM_DELETE",
+               "Delete the " .. folder.name .. " folder? Its colors move to Unfiled.",
+               {
+                  confirm = function()
+                     Store.DeleteFolder(p, folderId)
+                     Window.Refresh()
+                  end,
+               }
+            )
          end)
       end)
    end
 
-   Window.onNewFolder = function()
-      ShowFolderNamePopup(nil)
+   function Window.ClosePopups()
+      StaticPopup_Hide("UWU_FCM_FOLDER_NAME")
+      StaticPopup_Hide("UWU_FCM_CONFIRM_DELETE")
    end
 
    --## ======================================================================
-   --## FRAME
+   --## SHARED MANAGER VIEW
    --## ======================================================================
    local function PrimaryButton_OnEnter(self)
       if Store.IsFull(FCM.GetProfile()) then
@@ -547,9 +483,9 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
-   local function CreateScrollList(extent, initializer)
-      local scrollBox = CreateFrame("Frame", nil, frame, "WowScrollBoxList")
-      local scrollBar = CreateFrame("EventFrame", nil, frame, "MinimalScrollBar")
+   local function CreateScrollList(parent, extent, initializer)
+      local scrollBox = CreateFrame("Frame", nil, parent, "WowScrollBoxList")
+      local scrollBar = CreateFrame("EventFrame", nil, parent, "MinimalScrollBar")
       scrollBar:SetPoint("TOPLEFT", scrollBox, "TOPRIGHT", 4, 0)
       scrollBar:SetPoint("BOTTOMLEFT", scrollBox, "BOTTOMRIGHT", 4, 0)
 
@@ -560,8 +496,362 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       return scrollBox
    end
 
+   local function CreateManagerView(hostFrame, opts)
+      local view = {
+         frame = hostFrame,
+         mode = opts.mode,
+         selectedFilter = "all",
+      }
+
+      local topInset = opts.topInset
+      local sideInset = opts.sideInset
+      local bottomInset = opts.bottomInset
+
+      local rightAnchor
+      if opts.showOptionsButton then
+         -- opens the super frame on Favorite Colors Manager, leaving the docked manager & picker open
+         local optionsButton = CreateFrame("Button", nil, hostFrame)
+         optionsButton:SetSize(20, 20)
+         optionsButton:SetPoint("TOPRIGHT", -12, -topInset)
+         optionsButton:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
+         optionsButton:SetHighlightTexture("Interface\\Buttons\\UI-OptionsButton", "ADD")
+         optionsButton:SetScript("OnClick", function()
+            if Window.onOptionsClick then
+               Window.onOptionsClick()
+            end
+         end)
+         optionsButton:SetScript("OnEnter", function(self)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Options", 1, 1, 1)
+            GameTooltip:Show()
+         end)
+         optionsButton:SetScript("OnLeave", GameTooltip_Hide)
+         rightAnchor = optionsButton
+      end
+
+      local primaryButton = CreateFrame("Button", nil, hostFrame, "UIPanelButtonTemplate")
+      primaryButton:SetSize(110, 22)
+      if rightAnchor then
+         primaryButton:SetPoint("RIGHT", rightAnchor, "LEFT", -6, 0)
+      else
+         primaryButton:SetPoint("TOPRIGHT", -sideInset, -topInset)
+      end
+      primaryButton:SetText(PRIMARY_LABELS[opts.mode])
+      primaryButton:SetMotionScriptsWhileDisabled(true) -- so the "full" tooltip shows while it's greyed out
+      primaryButton:SetScript("OnClick", function()
+         activeView = view
+         if Window.onPrimaryClick then
+            Window.onPrimaryClick()
+         end
+      end)
+      primaryButton:SetScript("OnEnter", PrimaryButton_OnEnter)
+      primaryButton:SetScript("OnLeave", GameTooltip_Hide)
+      view.primaryButton = primaryButton
+
+      local searchBox = CreateFrame("EditBox", nil, hostFrame, "SearchBoxTemplate")
+      searchBox:SetHeight(20)
+      searchBox:SetPoint("TOPLEFT", sideInset + 8, -topInset)
+      searchBox:SetPoint("RIGHT", primaryButton, "LEFT", -10, 0)
+      searchBox:SetAutoFocus(false)
+      searchBox:HookScript("OnTextChanged", function()
+         view:Refresh()
+      end)
+      view.searchBox = searchBox
+
+      local counter = hostFrame:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+      counter:SetPoint("BOTTOMRIGHT", -(sideInset + 16), opts.counterBottomOffset or 9)
+      view.counter = counter
+
+      local sidebarBox = CreateScrollList(hostFrame, SIDEBAR_ROW_HEIGHT, function(row, entry)
+         InitSidebarRow(view, row, entry)
+      end)
+      sidebarBox:SetPoint("TOPLEFT", sideInset, -(topInset + 28))
+      sidebarBox:SetPoint("BOTTOMLEFT", sideInset, bottomInset)
+      sidebarBox:SetWidth(SIDEBAR_WIDTH - 12)
+      view.sidebarBox = sidebarBox
+
+      local listBox = CreateScrollList(hostFrame, ROW_HEIGHT, function(row, data)
+         InitRow(view, row, data)
+      end)
+      listBox:SetPoint("TOPLEFT", sidebarBox, "TOPRIGHT", 18, 0)
+      listBox:SetPoint("BOTTOMRIGHT", -(sideInset + 12), bottomInset)
+      view.listBox = listBox
+
+      local function FindRow(favId)
+         return listBox:FindFrameByPredicate(function(_, data)
+            return data.id == favId
+         end)
+      end
+
+      -- One editor per view (rows are pooled), placed over the name or description being edited.
+      -- Enter or clicking elsewhere saves, Escape cancels. An empty name is refused by the store (reverts).
+      local editor
+
+      function view:FinishEdit(save)
+         if not editor or not editor.favId then
+            return false
+         end
+
+         local favId, field, text = editor.favId, editor.field, editor:GetText()
+         editor.favId = nil -- first, since clearing the focus below runs OnEditFocusLost
+         editor:ClearFocus()
+         editor:Hide()
+
+         if save then
+            Store.UpdateFavorite(FCM.GetProfile(), favId, { [field] = text })
+         end
+         return true
+      end
+
+      local function SaveEdit()
+         if view:FinishEdit(true) then
+            Window.Refresh()
+         end
+      end
+
+      local function CreateEditor()
+         editor = CreateFrame("EditBox", nil, hostFrame, "InputBoxTemplate")
+         editor:Hide()
+         editor:SetAutoFocus(false)
+         editor:SetScript("OnEnterPressed", SaveEdit)
+         editor:SetScript("OnEditFocusLost", SaveEdit)
+         editor:SetScript("OnEscapePressed", function()
+            view:FinishEdit(false)
+         end)
+      end
+
+      -- `field` is "name" or "desc"
+      local function PlaceEditor(favId, field)
+         local row = FindRow(favId)
+         if not row then
+            return
+         end
+
+         if not editor then
+            CreateEditor()
+         end
+
+         editor:ClearAllPoints()
+         if field == "name" then
+            editor:SetFontObject("GameFontHighlight")
+            editor:SetHeight(20)
+            editor:SetPoint("LEFT", row.name, "LEFT", -1, 0)
+            editor:SetMaxLetters(60)
+         else
+            editor:SetFontObject("GameFontHighlightSmall")
+            editor:SetHeight(16)
+            if row.desc:IsShown() then
+               editor:SetPoint("LEFT", row.desc, "LEFT", -1, 0)
+            else
+               -- no description yet: where it would be, under the name
+               editor:SetPoint("BOTTOMLEFT", row.swatchBorder, "BOTTOMRIGHT", 7, -3)
+            end
+            editor:SetMaxLetters(120)
+         end
+         editor:SetPoint("RIGHT", row.hexBox, "LEFT", -10, 0)
+         editor:SetFrameLevel(row:GetFrameLevel() + 10)
+
+         editor.favId, editor.field = favId, field
+         editor:SetText(row.fav[field])
+         editor:Show()
+         editor:SetFocus()
+         editor:HighlightText()
+      end
+
+      -- the editor sits over one row's text, and rows are reused while scrolling, so scrolling ends the edit
+      listBox:RegisterCallback(BaseScrollBoxEvents.OnScroll, function()
+         if view:FinishEdit(true) then
+            C_Timer.After(0, function()
+               view:Refresh()
+            end)
+         end
+      end, hostFrame)
+
+      function view:GetSearchText()
+         return searchBox:GetText() or ""
+      end
+
+      function view:Refresh()
+         if not hostFrame:IsShown() then
+            return
+         end
+
+         view:FinishEdit(true) -- saved before the rows under the editor change
+
+         local p = FCM.GetProfile()
+         if type(view.selectedFilter) == "number" and not Store.GetFolder(p, view.selectedFilter) then
+            view.selectedFilter = "all" -- its folder was deleted (or belongs to another profile)
+         end
+
+         sidebarBox:SetDataProvider(CreateDataProvider(BuildSidebarEntries(p)), ScrollBoxConstants.RetainScrollPosition)
+         listBox:SetDataProvider(
+            CreateDataProvider(Store.Filter(p, view.selectedFilter, view:GetSearchText())),
+            ScrollBoxConstants.RetainScrollPosition
+         )
+
+         counter:SetText(#p.favorites .. " / " .. Store.MAX_FAVORITES)
+         primaryButton:SetEnabled(not Store.IsFull(p))
+
+         if opts.onRefresh then
+            opts.onRefresh()
+         end
+      end
+
+      function view:ResetFilter()
+         view.selectedFilter = "all"
+         searchBox:SetText("")
+         view:Refresh()
+      end
+
+      function view:ShowFavorite(id)
+         local p = FCM.GetProfile()
+         local fav = Store.GetFavorite(p, id)
+         if not hostFrame:IsShown() or not fav then
+            return
+         end
+
+         local visible = false
+         for _, shown in ipairs(Store.Filter(p, view.selectedFilter, view:GetSearchText())) do
+            visible = visible or shown.id == id
+         end
+
+         if not visible then
+            view.selectedFilter = fav.folder or "unfiled"
+            searchBox:SetText("")
+         end
+
+         view:Refresh()
+         -- only scrolls when its row is out of view, so clicking a row never moves the list under the mouse
+         if not FindRow(id) then
+            listBox:ScrollToElementDataByPredicate(function(data)
+               return data.id == id
+            end, ScrollBoxConstants.AlignCenter)
+         end
+      end
+
+      function view:StartEdit(favId, field)
+         view:FinishEdit(true)
+         view:ShowFavorite(favId) -- scrolls it into view if it isn't
+         -- next frame, once any scrolling (which ends edits) has settled
+         C_Timer.After(0, function()
+            PlaceEditor(favId, field)
+         end)
+      end
+
+      -- `folderId` nil makes a new folder
+      function view:ShowFolderNamePopup(folderId)
+         local p = FCM.GetProfile()
+         local folder = folderId and Store.GetFolder(p, folderId)
+         local prompt = folder and ("Rename the " .. folder.name .. " folder:") or "Name the new folder:"
+
+         ShowPopupForView(view, "UWU_FCM_FOLDER_NAME", prompt, {
+            current = folder and folder.name,
+            submit = function(text)
+               local ok
+               if folderId then
+                  ok = Store.RenameFolder(p, folderId, text)
+               else
+                  ok = Store.AddFolder(p, text) ~= nil
+               end
+
+               if ok then
+                  Window.Refresh()
+               else
+                  FCM.Print("A folder needs a name that isn't already used.")
+               end
+            end,
+         })
+      end
+
+      return view
+   end
+
+   --## ======================================================================
+   --## EMBEDDED ACEGUI WIDGET (Favorite Colors Manager -> Favorites tab)
+   --## ======================================================================
+   do
+      local AceGUI = LibStub("AceGUI-3.0")
+
+      local function FitScrollHeight(widget)
+         local content = widget.frame:GetParent()
+         local scrollFrame = content and content:GetParent()
+         local scrollHeight = scrollFrame and scrollFrame:GetHeight()
+         if scrollHeight and scrollHeight > 200 then
+            local target = math.max(320, math.floor(scrollHeight - 22))
+            if math.abs((widget.frame:GetHeight() or 0) - target) > 2 then
+               widget:SetHeight(target)
+               if widget.parent and widget.parent.DoLayout then
+                  widget.parent:DoLayout()
+               end
+            end
+         end
+      end
+
+      local methods = {
+         OnAcquire = function(self)
+            self:SetHeight(DEFAULT_EMBEDDED_HEIGHT)
+            self.frame:Show()
+            embeddedViews[self.view] = true
+            self.view:Refresh()
+         end,
+         OnRelease = function(self)
+            self.view:FinishEdit(true)
+            embeddedViews[self.view] = nil
+            if activeView == self.view then
+               activeView = nil
+            end
+            self.frame:Hide()
+            self.frame:ClearAllPoints()
+         end,
+         OnWidthSet = function(self, width)
+            if width and width > 0 then
+               self.frame:SetWidth(width)
+               FitScrollHeight(self)
+               self.view:Refresh()
+            end
+         end,
+         SetText = function() end,
+         SetFontObject = function() end,
+      }
+
+      AceGUI:RegisterWidgetType(WIDGET_TYPE, function()
+         local container = CreateFrame("Frame", nil, UIParent)
+         local view = CreateManagerView(container, {
+            mode = "standalone",
+            topInset = 4,
+            sideInset = 2,
+            bottomInset = 22,
+            counterBottomOffset = 4,
+            showOptionsButton = false,
+         })
+
+         local widget = {
+            type = WIDGET_TYPE,
+            frame = container,
+            view = view,
+         }
+         for name, fn in pairs(methods) do
+            widget[name] = fn
+         end
+
+         container:SetScript("OnShow", function()
+            C_Timer.After(0, function()
+               if container:IsShown() then
+                  FitScrollHeight(widget)
+                  view:Refresh()
+               end
+            end)
+         end)
+
+         return AceGUI:RegisterAsWidget(widget)
+      end, 1)
+   end
+
+   --## ======================================================================
+   --## DOCKED FLOATING WINDOW (beside ColorPickerFrame)
+   --## ======================================================================
    -- WoW Forever's own windows (the color picker among them) have a bronze dialog border, so there the
-   -- manager is built like the picker: its border & title plate templates, and its border layout.
+   -- docked manager is built like the picker: its border & title plate templates, and its border layout.
    local function UsesDialogChrome()
       local GetTemplateInfo = C_XMLUtil and C_XMLUtil.GetTemplateInfo
       return UWU.IS_FOREVER and GetTemplateInfo ~= nil
@@ -569,27 +859,27 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    end
 
    local function CreateDialogChrome()
-      frame = CreateFrame("Frame", FRAME_NAME, UIParent)
-      frame.layoutType = ColorPickerFrame.layoutType -- read by the border as it's made, as the picker's is
+      dockedFrame = CreateFrame("Frame", DOCKED_FRAME_NAME, UIParent)
+      dockedFrame.layoutType = ColorPickerFrame.layoutType -- read by the border as it's made, as the picker's is
 
-      frame.Border = CreateFrame("Frame", nil, frame, "DialogBorderTemplate")
-      if frame.Border:GetNumPoints() == 0 then
-         frame.Border:SetAllPoints()
+      dockedFrame.Border = CreateFrame("Frame", nil, dockedFrame, "DialogBorderTemplate")
+      if dockedFrame.Border:GetNumPoints() == 0 then
+         dockedFrame.Border:SetAllPoints()
       end
 
-      local header = CreateFrame("Frame", nil, frame, "DialogHeaderTemplate")
+      local header = CreateFrame("Frame", nil, dockedFrame, "DialogHeaderTemplate")
       if header:GetNumPoints() == 0 then
          header:SetPoint("TOP", 0, 12)
       end
 
-      local closeButton = CreateFrame("Button", nil, frame, "UIPanelCloseButton")
+      local closeButton = CreateFrame("Button", nil, dockedFrame, "UIPanelCloseButton")
       closeButton:SetPoint("TOPRIGHT", -4, -4)
       closeButton:SetScript("OnClick", function()
-         frame:Hide()
+         dockedFrame:Hide()
       end)
 
       -- the plate sizes itself to its text
-      SetTitle = function(text)
+      SetDockedTitle = function(text)
          if header.Setup then
             header:Setup(text)
          else
@@ -599,150 +889,103 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    end
 
    local function CreateBasicChrome()
-      frame = CreateFrame("Frame", FRAME_NAME, UIParent, "BasicFrameTemplateWithInset")
+      dockedFrame = CreateFrame("Frame", DOCKED_FRAME_NAME, UIParent, "BasicFrameTemplateWithInset")
 
       -- a long profile name is cut short before the close button
-      local titleText = frame.TitleText or frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+      local titleText = dockedFrame.TitleText or dockedFrame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
       titleText:ClearAllPoints()
       titleText:SetPoint("TOPLEFT", 28, -5)
       titleText:SetPoint("TOPRIGHT", -28, -5)
       titleText:SetJustifyH("CENTER")
       titleText:SetWordWrap(false)
 
-      SetTitle = function(text)
+      SetDockedTitle = function(text)
          titleText:SetText(text)
       end
    end
 
-   local function CreateWindow()
+   local function CreateDockedWindow()
       if UsesDialogChrome() then
          CreateDialogChrome()
       else
          CreateBasicChrome()
       end
-      frame:Hide()
-      frame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
-      frame:SetFrameStrata(STANDALONE_STRATA)
-      frame:SetToplevel(true)
-      frame:SetClampedToScreen(true)
-      frame:SetMovable(true)
-      frame:SetResizable(true)
-      frame:SetResizeBounds(MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT)
-      frame:SetDontSavePosition(true) -- moving & resizing only last until it's closed
-      frame:EnableMouse(true)
-      table.insert(UISpecialFrames, frame:GetName())
+      dockedFrame:Hide()
+      dockedFrame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
+      dockedFrame:SetToplevel(true)
+      dockedFrame:SetClampedToScreen(true)
+      dockedFrame:SetMovable(true)
+      dockedFrame:SetResizable(true)
+      dockedFrame:SetResizeBounds(MIN_WIDTH, MIN_HEIGHT, MAX_WIDTH, MAX_HEIGHT)
+      dockedFrame:SetDontSavePosition(true) -- moving & resizing only last until it's closed
+      dockedFrame:EnableMouse(true)
+      table.insert(UISpecialFrames, dockedFrame:GetName())
 
       -- Alt+Z closes every Escape-closable window (this one included) just before hiding the UI. One the
-      -- player had open comes back with the UI, where it was, unless the manager closed itself.
+      -- player had open comes back with the UI, unless the manager closed itself.
       local reopenWithUI = false
       UIParent:HookScript("OnHide", function()
-         reopenWithUI = not frame:IsShown() and hiddenAt == GetTime() and not dismissed
+         reopenWithUI = not dockedFrame:IsShown() and hiddenAt == GetTime() and not dismissed
       end)
       UIParent:HookScript("OnShow", function()
          if reopenWithUI then
             reopenWithUI = false
-            frame:Show()
-            Window.Undock() -- its picker was closed too
-            Window.Refresh()
+            if ColorPickerFrame:IsShown() then
+               dockedFrame:Show()
+               dockedView:Refresh()
+            end
          end
       end)
 
       -- drag by the title bar
-      local titleBar = CreateFrame("Frame", nil, frame)
+      local titleBar = CreateFrame("Frame", nil, dockedFrame)
       titleBar:SetPoint("TOPLEFT", 4, 0)
       titleBar:SetPoint("TOPRIGHT", -28, 0)
       titleBar:SetHeight(24)
       titleBar:EnableMouse(true)
       titleBar:RegisterForDrag("LeftButton")
       titleBar:SetScript("OnDragStart", function()
-         frame:StartMoving()
+         dockedFrame:StartMoving()
       end)
       titleBar:SetScript("OnDragStop", function()
-         frame:StopMovingOrSizing()
+         dockedFrame:StopMovingOrSizing()
       end)
 
-      local grip = CreateFrame("Button", nil, frame)
+      local grip = CreateFrame("Button", nil, dockedFrame)
       grip:SetSize(16, 16)
       grip:SetPoint("BOTTOMRIGHT", -4, 4)
       grip:SetNormalTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Up")
       grip:SetHighlightTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Highlight")
       grip:SetPushedTexture("Interface\\ChatFrame\\UI-ChatIM-SizeGrabber-Down")
       grip:SetScript("OnMouseDown", function()
-         frame:StartSizing("BOTTOMRIGHT")
+         dockedFrame:StartSizing("BOTTOMRIGHT")
       end)
       grip:SetScript("OnMouseUp", function()
-         frame:StopMovingOrSizing()
+         dockedFrame:StopMovingOrSizing()
       end)
 
-      -- opens the options window, leaving the manager & any picker open
-      local optionsButton = CreateFrame("Button", nil, frame)
-      optionsButton:SetSize(20, 20)
-      optionsButton:SetPoint("TOPRIGHT", -12, -30)
-      optionsButton:SetNormalTexture("Interface\\Buttons\\UI-OptionsButton")
-      optionsButton:SetHighlightTexture("Interface\\Buttons\\UI-OptionsButton", "ADD")
-      optionsButton:SetScript("OnClick", function()
-         if Window.onOptionsClick then
-            Window.onOptionsClick()
-         end
-      end)
-      optionsButton:SetScript("OnEnter", function(self)
-         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-         GameTooltip:SetText("Options", 1, 1, 1)
-         GameTooltip:Show()
-      end)
-      optionsButton:SetScript("OnLeave", GameTooltip_Hide)
+      dockedView = CreateManagerView(dockedFrame, {
+         mode = "docked",
+         topInset = 30,
+         sideInset = 10,
+         bottomInset = 26,
+         counterBottomOffset = 9,
+         showOptionsButton = true,
+         onRefresh = function()
+            SetDockedTitle("Favorite Colors (" .. FCM.GetProfileName() .. ")")
+         end,
+      })
 
-      primaryButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
-      primaryButton:SetSize(110, 22)
-      primaryButton:SetPoint("RIGHT", optionsButton, "LEFT", -6, 0)
-      primaryButton:SetMotionScriptsWhileDisabled(true) -- so the "full" tooltip shows while it's greyed out
-      primaryButton:SetScript("OnClick", function()
-         if Window.onPrimaryClick then
-            Window.onPrimaryClick()
-         end
-      end)
-      primaryButton:SetScript("OnEnter", PrimaryButton_OnEnter)
-      primaryButton:SetScript("OnLeave", GameTooltip_Hide)
-
-      searchBox = CreateFrame("EditBox", nil, frame, "SearchBoxTemplate")
-      searchBox:SetHeight(20)
-      searchBox:SetPoint("TOPLEFT", 18, -30)
-      searchBox:SetPoint("RIGHT", primaryButton, "LEFT", -10, 0)
-      searchBox:SetAutoFocus(false)
-      searchBox:HookScript("OnTextChanged", function()
-         Window.Refresh()
-      end)
-
-      counter = frame:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
-      counter:SetPoint("BOTTOMRIGHT", -26, 9)
-
-      sidebarBox = CreateScrollList(SIDEBAR_ROW_HEIGHT, InitSidebarRow)
-      sidebarBox:SetPoint("TOPLEFT", 10, -58)
-      sidebarBox:SetPoint("BOTTOMLEFT", 10, 26)
-      sidebarBox:SetWidth(SIDEBAR_WIDTH - 12)
-
-      listBox = CreateScrollList(ROW_HEIGHT, InitRow)
-      listBox:SetPoint("TOPLEFT", sidebarBox, "TOPRIGHT", 18, 0)
-      listBox:SetPoint("BOTTOMRIGHT", -22, 26)
-
-      -- the editor sits over one row's text, and rows are reused while scrolling, so scrolling ends the edit
-      listBox:RegisterCallback(BaseScrollBoxEvents.OnScroll, function()
-         if FinishEdit(true) then
-            C_Timer.After(0, Window.Refresh)
-         end
-      end, frame)
-
-      frame:SetScript("OnHide", function()
+      dockedFrame:SetScript("OnHide", function()
          -- only its parent was hidden (the picker, or the whole UI), not the manager itself
-         if frame:IsShown() then
+         if dockedFrame:IsShown() then
             return
          end
 
          hiddenAt = GetTime()
-         FinishEdit(true)
-         mode = nil
-         if Window.onClose then
-            Window.onClose()
+         dockedView:FinishEdit(true)
+         if activeView == dockedView then
+            activeView = nil
          end
       end)
    end
@@ -750,154 +993,87 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    --## ======================================================================
    --## API
    --## ======================================================================
-   -- rebuilds the sidebar & list from the current profile
    function Window.Refresh()
-      if not frame then
-         return
-      end
-
-      FinishEdit(true) -- saved before the rows under the editor change
-
-      local p = FCM.GetProfile()
-      if type(selectedFilter) == "number" and not Store.GetFolder(p, selectedFilter) then
-         selectedFilter = "all" -- its folder was deleted (or belongs to another profile)
-      end
-
-      sidebarBox:SetDataProvider(CreateDataProvider(BuildSidebarEntries(p)), ScrollBoxConstants.RetainScrollPosition)
-      listBox:SetDataProvider(CreateDataProvider(Store.Filter(p, selectedFilter, GetSearchText())),
-         ScrollBoxConstants.RetainScrollPosition)
-
-      SetTitle("Favorite Colors (" .. FCM.GetProfileName() .. ")")
-      counter:SetText(#p.favorites .. " / " .. Store.MAX_FAVORITES)
-      primaryButton:SetEnabled(not Store.IsFull(p))
+      ForEachView(function(view)
+         view:Refresh()
+      end)
    end
 
    -- back to "All" with an empty search (after a profile switch)
    function Window.ResetFilter()
-      selectedFilter = "all"
-      if searchBox then
-         searchBox:SetText("")
-      end
-      Window.Refresh()
+      ForEachView(function(view)
+         view:ResetFilter()
+      end)
    end
 
-   -- changes the mode without moving the window
-   function Window.SetMode(newMode)
-      mode = newMode
-      if primaryButton then
-         primaryButton:SetText(PRIMARY_LABELS[newMode])
-      end
-   end
-
-   -- Docked, the manager is a child of the picker (`anchor`): the picker counts clicks on it as clicks
-   -- on itself (instead of cancelling & closing), and it shares the picker's strata, which an Ace color
-   -- option raises above its own options window. On its own, it's a regular window of UIParent.
-   local function SetHost(host, strata)
-      frame:SetParent(host)
-      frame:SetFrameStrata(strata)
-      frame:Raise()
-   end
-
-   -- `mode` is "standalone" (centered) or "docked" (to the right of `anchor`); always at the default size
-   function Window.Open(newMode, anchor)
-      if not frame then
-         CreateWindow()
+   -- Docked, the floating window is a child of the picker (`anchor`): the picker counts clicks on it as
+   -- clicks on itself (instead of cancelling & closing), and it shares the picker's strata.
+   function Window.OpenDocked(anchor)
+      if not dockedFrame then
+         CreateDockedWindow()
       end
 
       dismissed = false
       clickAwayPaused = false -- the picker listens for clicks again whenever it's shown
 
-      frame:ClearAllPoints()
-      if newMode == "docked" then
-         SetHost(anchor, anchor:GetFrameStrata())
-         frame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", DOCK_GAP, 0)
+      dockedFrame:ClearAllPoints()
+      dockedFrame:SetParent(anchor)
+      dockedFrame:SetFrameStrata(anchor:GetFrameStrata())
+      dockedFrame:Raise()
+      dockedFrame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", DOCK_GAP, 0)
+      dockedFrame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
 
-         -- a menu, popup or the options window that's still open keeps this picker's click-away paused too
-         if pauseCount > 0 and anchor:IsShown() then
-            anchor:UnregisterEvent("GLOBAL_MOUSE_DOWN")
-            clickAwayPaused = true
-         end
-      else
-         SetHost(UIParent, STANDALONE_STRATA)
-         frame:SetPoint("CENTER")
+      -- a menu, popup or the super frame that's still open keeps this picker's click-away paused too
+      if pauseCount > 0 and anchor:IsShown() then
+         anchor:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+         clickAwayPaused = true
       end
-      frame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
 
-      frame:Show()
-      Window.SetMode(newMode)
-      Window.Refresh()
+      dockedFrame:Show()
+      dockedView:Refresh()
    end
 
-   -- back to standalone mode when the picker closes, staying where it is on the screen
-   function Window.Undock()
-      if not frame then
-         return
-      end
-
-      if frame:GetParent() ~= UIParent then
-         local left, top, scale = frame:GetLeft(), frame:GetTop(), frame:GetEffectiveScale()
-         SetHost(UIParent, STANDALONE_STRATA)
-         frame:ClearAllPoints()
-         if left and top then
-            local toUIParent = scale / frame:GetEffectiveScale()
-            frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * toUIParent, top * toUIParent)
-         else
-            frame:SetPoint("CENTER")
-         end
-      end
-
-      if frame:IsShown() then
-         Window.SetMode("standalone")
-      end
-   end
-
-   -- closed by the manager itself (/fcm, or with the picker it opened with), so Alt+Z won't bring it back
-   function Window.Close()
+   -- closed with the picker it opened with, so Alt+Z won't bring it back
+   function Window.CloseDocked()
       dismissed = true
-      if frame then
-         frame:Hide()
+      if dockedFrame then
+         dockedFrame:Hide()
       end
+   end
+
+   function Window.IsDockedShown()
+      return dockedFrame ~= nil and dockedFrame:IsShown()
+   end
+
+   function Window.IsEmbeddedShown()
+      for view in pairs(embeddedViews) do
+         if view.frame:IsShown() then
+            return true
+         end
+      end
+      return false
    end
 
    function Window.IsShown()
-      return frame ~= nil and frame:IsShown()
+      return Window.IsDockedShown() or Window.IsEmbeddedShown()
    end
 
    function Window.GetMode()
-      return mode
+      local view = GetTargetView()
+      return view and view.mode or nil
    end
 
-   function Window.GetFrame()
-      return frame
-   end
-
-   -- makes sure the favorite is in view: switches to its folder (clearing the search) if it's filtered out
    function Window.ShowFavorite(id)
-      local p = FCM.GetProfile()
-      local fav = Store.GetFavorite(p, id)
-      if not frame or not fav then
-         return
-      end
-
-      local visible = false
-      for _, shown in ipairs(Store.Filter(p, selectedFilter, GetSearchText())) do
-         visible = visible or shown.id == id
-      end
-
-      if not visible then
-         selectedFilter = fav.folder or "unfiled"
-         searchBox:SetText("")
-      end
-
-      Window.Refresh()
-      -- only scrolls when its row is out of view, so clicking a row never moves the list under the mouse
-      if not FindRow(id) then
-         listBox:ScrollToElementDataByPredicate(function(data)
-            return data.id == id
-         end, ScrollBoxConstants.AlignCenter)
+      local view = GetTargetView()
+      if view then
+         view:ShowFavorite(id)
       end
    end
 
-   -- edits a favorite's "name" or "desc" in place (scrolling it into view first)
-   Window.StartEdit = StartEdit
+   function Window.StartEdit(favId, field)
+      local view = GetTargetView()
+      if view then
+         view:StartEdit(favId, field)
+      end
+   end
 end)

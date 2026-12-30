@@ -26,26 +26,44 @@ local function Setup(isForever)
       s.width, s.height = w, h
    end
 
-   function dialog:GetStatusTable(appName)
-      return GetStatus(appName)
-   end
-
    function dialog:SelectGroup(appName, key, subKey)
       local s = GetStatus(appName)
       s.groups = s.groups or {}
       s.groups.selected = key
       s.lastSubKey = subKey
+      if subKey ~= nil then
+         statusTables[appName .. ":" .. key] = statusTables[appName .. ":" .. key] or {}
+         local sub = statusTables[appName .. ":" .. key]
+         sub.groups = sub.groups or {}
+         sub.groups.selected = subKey
+      end
+   end
+
+   function dialog:GetStatusTable(appName, path)
+      if path and path[1] then
+         local k = appName .. ":" .. path[1]
+         statusTables[k] = statusTables[k] or {}
+         return statusTables[k]
+      end
+      return GetStatus(appName)
    end
 
    function dialog:Open(appName)
       self.openedCount = self.openedCount + 1
       local widget = {
          frame = {
+            strata = "FULLSCREEN_DIALOG",
+            hooks = {},
             GetRegions = function() return {} end,
-            GetFrameLevel = function() return 1 end,
+            GetFrameLevel = function() return 100 end,
+            GetFrameStrata = function(self) return self.strata end,
+            SetFrameStrata = function(self, s) self.strata = s end,
             SetBackdropColor = function() end,
             SetBackdropBorderColor = function() end,
-            HookScript = function() end,
+            HookScript = function(self, name, fn)
+               self.hooks[name] = self.hooks[name] or {}
+               table.insert(self.hooks[name], fn)
+            end,
          },
          titletext = {
             GetText = function() return "Unusual WoW Utils" end,
@@ -58,9 +76,17 @@ local function Setup(isForever)
       openFrames[appName] = widget
    end
 
+   function dialog:FeedGroup() end
+
    function dialog:Close(appName)
       self.closedCount = self.closedCount + 1
+      local widget = openFrames[appName]
       openFrames[appName] = nil
+      if widget and widget.frame.hooks.OnHide then
+         for _, fn in ipairs(widget.frame.hooks.OnHide) do
+            fn(widget.frame)
+         end
+      end
    end
 
    function dialog:AddToBlizOptions(appName, title, category, pathKey)
@@ -199,10 +225,12 @@ function T.test_smart_toggle_and_slash_uwu()
    env.UWU:RegisterModuleOptions("ObviousStatuses", { type = "group", args = {} })
    env.UWU:RegisterModuleOptions("Compass", { type = "group", args = {} })
 
-   -- /uwu when closed opens the super frame on the main tab
+   -- /uwu when closed opens the super frame on the main tab at HIGH strata
    SlashCmdList.UNUSUALWOWUTILS("")
-   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil)
-   assert(env.dialog.OpenFrames.UnusualWowUtils.resizable == false)
+   local openWidget = env.dialog.OpenFrames.UnusualWowUtils
+   assert(openWidget ~= nil)
+   assert(openWidget.resizable == false)
+   assert(openWidget.frame:GetFrameStrata() == "HIGH")
    assert(env.statusTables.UnusualWowUtils.groups.selected == env.UWU.MAIN_GROUP_KEY)
 
    -- /os while on main tab switches to ObviousStatuses without closing
@@ -211,9 +239,10 @@ function T.test_smart_toggle_and_slash_uwu()
    assert(env.statusTables.UnusualWowUtils.groups.selected == "ObviousStatuses")
    assert(env.dialog.closedCount == 0)
 
-   -- /os again while already focused on ObviousStatuses closes the super frame
+   -- /os again while already focused on ObviousStatuses closes the super frame and restores strata
    env.UWU:ToggleSettings("ObviousStatuses")
    assert(env.dialog.OpenFrames.UnusualWowUtils == nil)
+   assert(openWidget.frame:GetFrameStrata() == "FULLSCREEN_DIALOG")
    assert(env.dialog.closedCount == 1)
 
    -- /os when closed opens directly to ObviousStatuses
@@ -244,6 +273,27 @@ function T.test_open_settings_forwards_subtabs_and_never_closes()
    -- Repeat OpenSettings keeps it open
    env.UWU:OpenSettings("FavoriteColorsManager", "help")
    assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil and env.dialog.closedCount == 0)
+end
+
+function T.test_toggle_settings_with_subtab_switches_then_closes()
+   local env = Setup(false)
+   env.UWU:RegisterModuleOptions("FavoriteColorsManager", { type = "group", childGroups = "tab", args = {} })
+
+   -- Opening via /fcm focuses FavoriteColorsManager -> favorites
+   env.UWU:ToggleSettings("FavoriteColorsManager", "favorites")
+   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil)
+   assert(env.statusTables.UnusualWowUtils.groups.selected == "FavoriteColorsManager")
+   assert(env.statusTables["UnusualWowUtils:FavoriteColorsManager"].groups.selected == "favorites")
+
+   -- If another sub-tab is active, ToggleSettings switches to favorites instead of closing
+   env.UWU:OpenSettings("FavoriteColorsManager", "general")
+   env.UWU:ToggleSettings("FavoriteColorsManager", "favorites")
+   assert(env.dialog.OpenFrames.UnusualWowUtils ~= nil and env.dialog.closedCount == 0)
+   assert(env.statusTables["UnusualWowUtils:FavoriteColorsManager"].groups.selected == "favorites")
+
+   -- Calling ToggleSettings again while already on favorites closes the super frame
+   env.UWU:ToggleSettings("FavoriteColorsManager", "favorites")
+   assert(env.dialog.OpenFrames.UnusualWowUtils == nil and env.dialog.closedCount == 1)
 end
 
 function T.test_forever_availability_hides_and_reveals_mbt()
