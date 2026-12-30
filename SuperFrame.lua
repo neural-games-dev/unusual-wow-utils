@@ -209,16 +209,17 @@ local FONT_BUMP = 1
 
 local function BumpRegionFont(region)
    if not (region and region.GetFont and region.SetFont) then
-      return
+      return false
    end
    local path, size, flags = region:GetFont()
    if not (path and size) or region.uwuBumpedSize == size then
-      return
+      return false
    end
    region.uwuOrigFont = { path, size, flags }
    local targetSize = size + FONT_BUMP
    region:SetFont(path, targetSize, flags)
    region.uwuBumpedSize = select(2, region:GetFont()) or targetSize
+   return true
 end
 
 local function RestoreRegionFont(region)
@@ -231,23 +232,31 @@ end
 
 local function WalkFonts(frame, fn)
    if not frame then
-      return
+      return false
    end
+   local changed = false
    if frame.GetObjectType and frame:GetObjectType() == "EditBox" then
-      fn(frame)
+      if fn(frame) then
+         changed = true
+      end
    end
    if frame.GetRegions then
       for _, region in ipairs({ frame:GetRegions() }) do
          if region.GetObjectType and region:GetObjectType() == "FontString" then
-            fn(region)
+            if fn(region) then
+               changed = true
+            end
          end
       end
    end
    if frame.GetChildren then
       for _, child in ipairs({ frame:GetChildren() }) do
-         WalkFonts(child, fn)
+         if WalkFonts(child, fn) then
+            changed = true
+         end
       end
    end
+   return changed
 end
 
 UWU.BumpFont = BumpRegionFont
@@ -264,6 +273,7 @@ local function WrapRelease(widget, unskinFn)
    widget.OnRelease = function(self, ...)
       local cbs = self.uwuReleaseCallbacks
       if cbs then
+         self.uwuReleaseCallbacks = nil
          for _, fn in ipairs(cbs) do
             fn(self)
          end
@@ -1052,6 +1062,138 @@ local function SkinScrollFrame(widget)
    end)
 end
 
+local shellFrame, navScroll, navContent, contentGroup
+local activeKey
+
+local function CopyTableShallow(src)
+   if not src then
+      return {}
+   end
+   local copy = {}
+   for k, v in pairs(src) do
+      copy[k] = v
+   end
+   return copy
+end
+
+-- AceConfigDialog's ColorPicker widget passes `self` to ColorPickerFrame callbacks. Switching tabs
+-- releases the widget and wipes `events`/`userdata`; routing clicks through a proxy keeps the live
+-- preview and Cancel callbacks working until the picker closes.
+local function CreateColorPickerProxy(widget, moduleKey)
+   local proxy = {
+      r = widget.r,
+      g = widget.g,
+      b = widget.b,
+      a = widget.a,
+      HasAlpha = widget.HasAlpha,
+      disabled = widget.disabled,
+      released = false,
+      moduleKey = moduleKey,
+      events = nil,
+      userdata = nil,
+   }
+
+   function proxy:GetUserDataTable()
+      return self.released and self.userdata or widget:GetUserDataTable()
+   end
+
+   function proxy:GetUserData(key)
+      if self.released then
+         return self.userdata and self.userdata[key]
+      end
+      return widget:GetUserData(key)
+   end
+
+   function proxy:SetColor(r, g, b, a)
+      self.r = r
+      self.g = g
+      self.b = b
+      self.a = a or 1
+      if not self.released then
+         widget:SetColor(r, g, b, a)
+      end
+   end
+
+   function proxy:Fire(event, ...)
+      if not self.released then
+         return widget:Fire(event, ...)
+      end
+      local fn = self.events and self.events[event]
+      if not fn then
+         return
+      end
+      local shouldRefresh = shellFrame and shellFrame:IsShown() and activeKey == self.moduleKey
+      if event == "OnValueConfirmed" and not shouldRefresh then
+         local dialog = LibStub("AceConfigDialog-3.0")
+         local origOpen = dialog.Open
+         dialog.Open = function() end
+         local ok, err = pcall(fn, self, event, ...)
+         dialog.Open = origOpen
+         if not ok then
+            error(err, 0)
+         end
+         return
+      end
+      return fn(self, event, ...)
+   end
+
+   return proxy
+end
+
+local function SkinColorPicker(widget)
+   if widget.uwuSkinned then
+      return
+   end
+   widget.uwuSkinned = true
+
+   local frame = widget.frame
+   local origOnClick = frame and frame.GetScript and frame:GetScript("OnClick")
+   widget.uwuSkin = {
+      origOnClick = origOnClick,
+      textColor = widget.text and { widget.text:GetTextColor() },
+   }
+   if widget.text then
+      widget.text:SetTextColor(UnpackColor(widget.disabled and T.textDisabled or T.textPrimary))
+   end
+
+   if frame and origOnClick then
+      frame:SetScript("OnClick", function(btn, ...)
+         if not widget.uwuSkinned then
+            return origOnClick(btn, ...)
+         end
+         local proxy = CreateColorPickerProxy(widget, activeKey)
+         widget.uwuActivePickerProxy = proxy
+         btn.obj = proxy
+         local ok, err = pcall(origOnClick, btn, ...)
+         btn.obj = widget
+         if not ok then
+            error(err, 0)
+         end
+      end)
+   end
+
+   WrapRelease(widget, function(self)
+      if not self.uwuSkinned then
+         return
+      end
+      local proxy = self.uwuActivePickerProxy
+      if proxy then
+         proxy.events = CopyTableShallow(self.events)
+         proxy.userdata = CopyTableShallow(self.userdata)
+         proxy.released = true
+         self.uwuActivePickerProxy = nil
+      end
+      if self.frame and self.uwuSkin.origOnClick then
+         self.frame:SetScript("OnClick", self.uwuSkin.origOnClick)
+      end
+      if self.text and self.uwuSkin.textColor then
+         self.text:SetTextColor(unpack(self.uwuSkin.textColor))
+      end
+      self.uwuSkinned = nil
+      self.uwuSkin = nil
+   end)
+end
+
 local function SkinWidgetTree(widget)
    if not widget then
       return
@@ -1075,13 +1217,17 @@ local function SkinWidgetTree(widget)
       SkinDropdown(widget)
    elseif wtype == "Heading" then
       SkinHeading(widget)
+   elseif wtype == "ColorPicker" or (type(wtype) == "string" and wtype:match("ColorPicker$")) then
+      SkinColorPicker(widget)
    end
 
+   local fontChanged = false
    if widget.frame and not widget.uwuIsRootContent then
-      WalkFonts(widget.frame, BumpRegionFont)
+      fontChanged = WalkFonts(widget.frame, BumpRegionFont)
       if not widget.uwuFontBumped then
          widget.uwuFontBumped = true
          WrapRelease(widget, function(self)
+            self.uwuNeedsParentLayout = nil
             if self.uwuFontBumped then
                WalkFonts(self.frame, RestoreRegionFont)
                self.uwuFontBumped = nil
@@ -1090,9 +1236,38 @@ local function SkinWidgetTree(widget)
       end
    end
 
+   if fontChanged then
+      if (wtype == "Label" or wtype == "InteractiveLabel") and widget.OnWidthSet then
+         widget:OnWidthSet(widget.frame.width or widget.frame:GetWidth() or 0)
+         widget.uwuNeedsParentLayout = true
+      elseif wtype == "UWU-GroupLabel" and widget.SetHeight and widget.frame.GetRegions then
+         for _, region in ipairs({ widget.frame:GetRegions() }) do
+            if region.GetObjectType and region:GetObjectType() == "FontString" and region.GetStringHeight then
+               widget:SetHeight(8 + region:GetStringHeight())
+               widget.uwuNeedsParentLayout = true
+               break
+            end
+         end
+      end
+   end
+
+   local childNeedsLayout = false
    if widget.children then
       for _, child in ipairs(widget.children) do
          SkinWidgetTree(child)
+         if child.uwuNeedsParentLayout then
+            child.uwuNeedsParentLayout = nil
+            childNeedsLayout = true
+         end
+      end
+   end
+
+   if childNeedsLayout then
+      if widget.DoLayout then
+         widget:DoLayout()
+      end
+      if not widget.uwuIsRootContent then
+         widget.uwuNeedsParentLayout = true
       end
    end
 end
@@ -1103,10 +1278,8 @@ end
 local SuperFrame = {}
 UWU.SuperFrame = SuperFrame
 
-local shellFrame, navScroll, navContent, contentGroup
 local navButtons = {}
 local navDivider
-local activeKey
 local pendingRefresh = false
 
 local function GetNavEntries()

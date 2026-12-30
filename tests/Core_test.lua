@@ -114,6 +114,7 @@ local function MakeFrame(kind, name, parent)
    function f:RegisterEvent() end
    function f:UnregisterEvent() end
    function f:SetScript(ev, fn) self.scripts[ev] = fn end
+   function f:GetScript(ev) return self.scripts[ev] end
    function f:HookScript(ev, fn)
       self.hooks[ev] = self.hooks[ev] or {}
       table.insert(self.hooks[ev], fn)
@@ -138,9 +139,24 @@ local function Setup(isForever)
    local notifications = {}
    local registryCallbacks = {}
    local createdFrames = {}
+   local timers = {}
+   local openedCategories = {}
    local contentChildrenFactory
    local eventFrame
    local spellKnown = not isForever
+
+   C_Timer = {
+      After = function(_, fn)
+         table.insert(timers, fn)
+      end,
+   }
+   Settings = {
+      KEYBINDINGS_CATEGORY_ID = "Keybindings",
+      OpenToCategory = function(id)
+         table.insert(openedCategories, id)
+      end,
+   }
+   SettingsPanel = nil
 
    UISpecialFrames = {}
    _G.UWU_SuperFrame = nil
@@ -205,11 +221,29 @@ local function Setup(isForever)
       function grp:SetWidth(w) self.frame:SetWidth(w) end
       function grp:SetHeight(h) self.frame:SetHeight(h) end
       function grp:DoLayout() self.laidOut = (self.laidOut or 0) + 1 end
+      local function ReleaseWidget(w)
+         if w.children then
+            for _, sub in ipairs(w.children) do
+               ReleaseWidget(sub)
+            end
+         end
+         if w.OnRelease then
+            w:OnRelease()
+         end
+         if w.events then
+            for k in pairs(w.events) do
+               w.events[k] = nil
+            end
+         end
+         if w.userdata then
+            for k in pairs(w.userdata) do
+               w.userdata[k] = nil
+            end
+         end
+      end
       function grp:ReleaseChildren()
          for _, child in ipairs(self.children) do
-            if child.OnRelease then
-               child:OnRelease()
-            end
+            ReleaseWidget(child)
          end
          self.children = {}
       end
@@ -315,6 +349,14 @@ local function Setup(isForever)
       statusTables = statusTables,
       notifications = notifications,
       eventFrame = eventFrame,
+      openedCategories = openedCategories,
+      flushTimers = function()
+         local pending = timers
+         timers = {}
+         for _, fn in ipairs(pending) do
+            fn()
+         end
+      end,
       setSpellKnown = function(known) spellKnown = known end,
       setContentChildren = function(fn) contentChildrenFactory = fn end,
    }
@@ -565,6 +607,209 @@ function T.test_scoped_acegui_skinning_restores_on_release()
    assert(osCheck.uwuSkinned == nil and osCheck.uwuCheckBox:IsShown() == false)
    assert(osNudgeBtn.uwuSkinned == nil and osNudgeFrame.uwuSurface.fill:IsShown() == false)
    assert(tabGroup.uwuSkinned == nil and tabHl:GetTexture() == "Interface\\PaperDollInfoFrame\\UI-Character-Tab-Highlight")
+   assert(buttonWidget.uwuReleaseCallbacks == nil)
+
+   -- Re-opening and closing again registers fresh callbacks without accumulating duplicates
+   env.UWU:OpenSettings()
+   assert(#buttonWidget.uwuReleaseCallbacks == 2)
+   env.UWU.SuperFrame:Close()
+   assert(buttonWidget.uwuReleaseCallbacks == nil)
+end
+
+function T.test_color_picker_callbacks_survive_page_switch()
+   local env = Setup(false)
+   env.UWU:RegisterModuleOptions("Compass", { type = "group", args = {} })
+   env.UWU:RegisterModuleOptions("FavoriteColorsManager", { type = "group", args = {} })
+   env.eventFrame.scripts.OnEvent(env.eventFrame, "PLAYER_LOGIN")
+
+   local sentinel = { r = 1, g = 0, b = 0 }
+   local activePickerInfo
+
+   local function MakeAceColorWidget(wtype)
+      local frame = MakeFrame("Button")
+      local widget = {
+         type = wtype,
+         frame = frame,
+         text = MakeRegion(nil, "FontString"),
+         r = sentinel.r,
+         g = sentinel.g,
+         b = sentinel.b,
+         a = 1,
+         events = {},
+         userdata = { appName = "UnusualWowUtils" },
+      }
+      frame.obj = widget
+      function widget:SetColor(r, g, b, a)
+         self.r, self.g, self.b, self.a = r, g, b, a or 1
+      end
+      function widget:GetUserDataTable()
+         return self.userdata
+      end
+      function widget:GetUserData(k)
+         return self.userdata[k]
+      end
+      function widget:Fire(ev, ...)
+         local fn = self.events[ev]
+         if fn then
+            fn(self, ev, ...)
+         end
+      end
+      local function ActivateControl(self, ev, r, g, b)
+         sentinel.r, sentinel.g, sentinel.b = r, g, b
+         if ev == "OnValueConfirmed" then
+            local rf = self:GetUserDataTable().rootframe
+            env.dialog:Open("UnusualWowUtils", rf, "Compass")
+         end
+      end
+      widget.events.OnValueChanged = ActivateControl
+      widget.events.OnValueConfirmed = ActivateControl
+
+      frame:SetScript("OnClick", function(btn)
+         local self = btn.obj
+         local origR, origG, origB = self.r, self.g, self.b
+         activePickerInfo = {
+            swatchFunc = function(nr, ng, nb)
+               self:SetColor(nr, ng, nb, 1)
+               self:Fire("OnValueChanged", nr, ng, nb, 1)
+            end,
+            cancelFunc = function()
+               self:SetColor(origR, origG, origB, 1)
+               self:Fire("OnValueConfirmed", origR, origG, origB, 1)
+            end,
+         }
+      end)
+      return widget
+   end
+
+   local cpWidget = MakeAceColorWidget("ColorPicker")
+   local halfCpWidget = MakeAceColorWidget("UWU-HalfWidth-ColorPicker")
+   local origClick = cpWidget.frame:GetScript("OnClick")
+
+   env.setContentChildren(function()
+      if env.UWU.SuperFrame:GetSelectedKey() == "Compass" then
+         cpWidget.userdata.rootframe = env.UWU.SuperFrame:GetWidget()
+         return { cpWidget, halfCpWidget }
+      end
+      return {}
+   end)
+
+   -- 1. Open Compass, click its color swatch, and preview a new color
+   env.UWU:OpenSettings("Compass")
+   assert(cpWidget.uwuSkinned == true and halfCpWidget.uwuSkinned == true)
+   cpWidget.frame:GetScript("OnClick")(cpWidget.frame)
+   assert(cpWidget.frame.obj == cpWidget)
+   activePickerInfo.swatchFunc(0, 1, 0)
+   assert(sentinel.r == 0 and sentinel.g == 1 and sentinel.b == 0)
+
+   -- 2. Switch to FavoriteColorsManager (releases Compass's ColorPicker widget & clears its events)
+   local openCountBeforeSwitch = #env.dialog.opened
+   env.UWU:OpenSettings("FavoriteColorsManager")
+   assert(cpWidget.uwuSkinned == nil and cpWidget.frame:GetScript("OnClick") == origClick)
+   assert(cpWidget.events.OnValueChanged == nil and cpWidget.events.OnValueConfirmed == nil)
+   local openCountAfterSwitch = #env.dialog.opened
+   assert(openCountAfterSwitch == openCountBeforeSwitch + 1)
+
+   -- 3. Further live changes and Cancel on the still-open picker still update & restore the sentinel
+   activePickerInfo.swatchFunc(0, 0, 1)
+   assert(sentinel.r == 0 and sentinel.g == 0 and sentinel.b == 1)
+   activePickerInfo.cancelFunc()
+   assert(sentinel.r == 1 and sentinel.g == 0 and sentinel.b == 0)
+   assert(#env.dialog.opened == openCountAfterSwitch, "Cancel must not clobber the active FCM tab")
+end
+
+function T.test_aceconfig_action_callbacks_defer_navigation_and_close()
+   local env = Setup(false)
+   env.UWU:RegisterModuleOptions("Compass", { type = "group", args = {} })
+   env.eventFrame.scripts.OnEvent(env.eventFrame, "PLAYER_LOGIN")
+
+   local mainArgs = env.registeredTables.UnusualWowUtils.args.modules.args
+   local cogBtn = {
+      userdata = {},
+   }
+   local keyBtn = {
+      userdata = {},
+   }
+   env.setContentChildren(function()
+      if env.UWU.SuperFrame:GetSelectedKey() == "modules" then
+         cogBtn.userdata.rootframe = env.UWU.SuperFrame:GetWidget()
+         return { cogBtn }
+      end
+      keyBtn.userdata.rootframe = env.UWU.SuperFrame:GetWidget()
+      return { keyBtn }
+   end)
+
+   -- 1. Cog button on main page defers OpenSettings so ActivateControl still sees userdata.rootframe
+   env.UWU:OpenSettings()
+   mainArgs.CompassConfig.func()
+   assert(cogBtn.userdata.rootframe ~= nil, "cog callback released widget before ActivateControl finished")
+   assert(env.UWU.SuperFrame:GetSelectedKey() == "modules")
+   env.flushTimers()
+   assert(env.UWU.SuperFrame:GetSelectedKey() == "Compass")
+   assert(cogBtn.userdata.rootframe == nil)
+
+   -- 2. Key-bindings button defers Close() so ActivateControl still sees userdata.rootframe
+   mainArgs.ChatTabCyclerConfig.func()
+   assert(keyBtn.userdata.rootframe ~= nil, "keybind callback closed shell before ActivateControl finished")
+   assert(env.UWU.SuperFrame:IsShown())
+   env.flushTimers()
+   assert(not env.UWU.SuperFrame:IsShown())
+   assert(env.openedCategories[1] == "Keybindings")
+end
+
+function T.test_wrapped_label_remeasured_and_parent_relayed_after_font_bump()
+   local env = Setup(false)
+   env.UWU:RegisterModuleOptions("FavoriteColorsManager", { type = "group", args = {} })
+   env.eventFrame.scripts.OnEvent(env.eventFrame, "PLAYER_LOGIN")
+
+   local labelFrame = MakeFrame("Frame")
+   labelFrame.width = 400
+   local labelFs = labelFrame:CreateFontString()
+   local labelWidget = {
+      type = "Label",
+      frame = labelFrame,
+      label = labelFs,
+   }
+   function labelWidget:OnWidthSet()
+      local _, size = self.label:GetFont()
+      local measured = size * 3
+      self.frame.height = measured
+      self.frame:SetHeight(measured)
+   end
+   -- Simulate AceConfig having measured the label with the pre-bump 12pt font before FeedGroup finishes
+   labelWidget:OnWidthSet(400)
+   assert(labelFrame:GetHeight() == 36)
+
+   local groupLayouts = 0
+   local groupSeenHeights = {}
+   local inlineGroup = {
+      type = "InlineGroup",
+      frame = MakeFrame("Frame"),
+      border = MakeFrame("Frame"),
+      titletext = MakeRegion(nil, "FontString"),
+      children = { labelWidget },
+   }
+   function inlineGroup:DoLayout()
+      groupLayouts = groupLayouts + 1
+      table.insert(groupSeenHeights, labelWidget.frame:GetHeight())
+   end
+
+   env.setContentChildren(function()
+      return { inlineGroup }
+   end)
+
+   env.UWU:OpenSettings("FavoriteColorsManager")
+   assert(select(2, labelFs:GetFont()) == 13)
+   assert(labelFrame:GetHeight() == 39, "Label height was not recalculated after +1pt font bump")
+   assert(groupLayouts == 1 and groupSeenHeights[1] == 39, "Parent InlineGroup did not re-layout with bumped height")
+   assert(env.UWU.SuperFrame:GetWidget())
+   assert(inlineGroup.uwuNeedsParentLayout == nil)
+
+   -- Re-opening releases (restoring 12pt) then re-bumps to 13pt and re-layouts once more
+   env.UWU:OpenSettings("FavoriteColorsManager")
+   assert(groupLayouts == 2 and groupSeenHeights[2] == 39)
+
+   env.UWU.SuperFrame:Close()
+   assert(select(2, labelFs:GetFont()) == 12)
 end
 
 local passed, failed = 0, 0

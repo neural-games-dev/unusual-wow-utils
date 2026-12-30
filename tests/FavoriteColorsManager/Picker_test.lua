@@ -403,12 +403,31 @@ end
 
 function T.test_options_button_opens_options_and_pauses_click_away_until_closed()
    Setup()
-   OpenAceColorOption() -- docked
+   local sentinel = { r = 1, g = 0, b = 0 }
+   local orig = { sentinel.r, sentinel.g, sentinel.b }
+   Picker:SetupColorPickerAndShow({
+      r = sentinel.r,
+      g = sentinel.g,
+      b = sentinel.b,
+      swatchFunc = function()
+         sentinel.r, sentinel.g, sentinel.b = Picker:GetColorRGB()
+      end,
+      cancelFunc = function()
+         sentinel.r, sentinel.g, sentinel.b = orig[1], orig[2], orig[3]
+      end,
+   })
    Window.onOptionsClick()
    Window.onOptionsClick() -- a second click while it's open pauses only once
    assert(OptionsDialog.opened == 1 and OptionsDialog.selectCount == 2 and Window.pauses == 1)
    assert(OptionsDialog.selected == "FavoriteColorsManager")
    assert(Picker:IsShown() and Window.IsShown())
+
+   -- Changing color and clicking Cancel after the cog click still reaches the source setting
+   Picker:PickColor(0, 0.5, 1)
+   assert(sentinel.r == 0 and sentinel.g == 0.5 and sentinel.b == 1)
+   Picker:ClickCancel()
+   assert(sentinel.r == 1 and sentinel.g == 0 and sentinel.b == 0)
+
    OptionsDialog:CloseOptions()
    assert(Window.pauses == 0)
    Window.onOptionsClick() -- the reused options frame is only hooked once

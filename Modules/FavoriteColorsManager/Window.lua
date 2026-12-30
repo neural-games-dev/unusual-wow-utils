@@ -468,8 +468,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
    function PausePickerClickAway()
       pauseCount = pauseCount + 1
-      if pauseCount == 1 and dockedFrame and dockedFrame:GetParent() == ColorPickerFrame
+      if pauseCount == 1
+         and dockedFrame and dockedFrame:IsShown()
+         and dockedFrame:GetParent() == ColorPickerFrame
          and ColorPickerFrame:IsShown()
+         and (not ColorPickerFrame.IsEventRegistered or ColorPickerFrame:IsEventRegistered("GLOBAL_MOUSE_DOWN"))
       then
          ColorPickerFrame:UnregisterEvent("GLOBAL_MOUSE_DOWN")
          clickAwayPaused = true
@@ -853,7 +856,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       listBox:RegisterCallback(BaseScrollBoxEvents.OnScroll, function()
          if view:FinishEdit(true) then
             C_Timer.After(0, function()
-               view:Refresh()
+               Window.Refresh()
             end)
          end
       end, hostFrame)
@@ -1227,6 +1230,7 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    -- closed with the picker it opened with, so Alt+Z won't bring it back
    function Window.CloseDocked()
       dismissed = true
+      clickAwayPaused = false
       if dockedFrame then
          dockedFrame:Hide()
       end

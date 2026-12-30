@@ -196,24 +196,26 @@ local KEY_BINDINGS_ICON = "Interface\\Icons\\INV_Misc_Key_03"
 -- Settings search box. Used by the /uwu key buttons, which never grey out since bindings exist
 -- even while a module is disabled.
 local function OpenKeyBindings(searchText)
-   if UWU.SuperFrame then
-      UWU.SuperFrame:Close()
-   end
-   Settings.OpenToCategory(Settings.KEYBINDINGS_CATEGORY_ID)
-
-   -- prefill the Settings search (next frame, once the panel has finished opening)
    C_Timer.After(0, function()
-      local searchBox = SettingsPanel and SettingsPanel.SearchBox
-      if not searchBox then
-         return
+      if UWU.SuperFrame then
+         UWU.SuperFrame:Close()
       end
+      Settings.OpenToCategory(Settings.KEYBINDINGS_CATEGORY_ID)
 
-      searchBox:SetText(searchText)
-      -- SetText reports a non-user change; run the handler as if it was typed
-      local onTextChanged = searchBox:GetScript("OnTextChanged")
-      if onTextChanged then
-         onTextChanged(searchBox, true)
-      end
+      -- prefill the Settings search (next frame, once the panel has finished opening)
+      C_Timer.After(0, function()
+         local searchBox = SettingsPanel and SettingsPanel.SearchBox
+         if not searchBox then
+            return
+         end
+
+         searchBox:SetText(searchText)
+         -- SetText reports a non-user change; run the handler as if it was typed
+         local onTextChanged = searchBox:GetScript("OnTextChanged")
+         if onTextChanged then
+            onTextChanged(searchBox, true)
+         end
+      end)
    end)
 end
 
@@ -403,7 +405,9 @@ function UWU:RegisterSettings()
             if mod.openConfig then
                mod.openConfig()
             else
-               self:OpenSettings(key)
+               C_Timer.After(0, function()
+                  self:OpenSettings(key)
+               end)
             end
          end,
          disabled = function()
