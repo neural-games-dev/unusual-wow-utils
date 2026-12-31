@@ -1064,6 +1064,31 @@ end
 
 local shellFrame, navScroll, navContent, contentGroup
 local activeKey
+local fallbackPickerState
+local fallbackPickerHooked = false
+
+local function RestoreFallbackPicker()
+   if not fallbackPickerState or not ColorPickerFrame then
+      return
+   end
+   local state = fallbackPickerState
+   fallbackPickerState = nil
+   if ColorPickerFrame.SetFrameStrata then
+      ColorPickerFrame:SetFrameStrata(state.strata)
+      ColorPickerFrame:SetFrameLevel(state.level)
+   end
+   if state.points and #state.points > 0 and ColorPickerFrame.ClearAllPoints then
+      ColorPickerFrame:ClearAllPoints()
+      for _, pt in ipairs(state.points) do
+         ColorPickerFrame:SetPoint(unpack(pt))
+      end
+   end
+   if state.pausedClickAway and ColorPickerFrame.IsShown and ColorPickerFrame:IsShown()
+      and ColorPickerFrame.RegisterEvent
+   then
+      ColorPickerFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
+   end
+end
 
 local function CopyTableShallow(src)
    if not src then
@@ -1173,10 +1198,57 @@ local function SkinColorPicker(widget)
          local proxy = CreateColorPickerProxy(widget, activeKey)
          widget.uwuActivePickerProxy = proxy
          btn.obj = proxy
+         UWU.openingModulePicker = true
          local ok, err = pcall(origOnClick, btn, ...)
+         UWU.openingModulePicker = false
          btn.obj = widget
          if not ok then
             error(err, 0)
+         end
+         if not UWU.FCM and ColorPickerFrame and ColorPickerFrame.IsShown and ColorPickerFrame:IsShown() then
+            if shellFrame and shellFrame:IsShown() and ColorPickerFrame.SetFrameStrata then
+               if not fallbackPickerState then
+                  local pts = {}
+                  if ColorPickerFrame.GetNumPoints then
+                     for i = 1, ColorPickerFrame:GetNumPoints() do
+                        pts[i] = { ColorPickerFrame:GetPoint(i) }
+                     end
+                  end
+                  fallbackPickerState = {
+                     strata = ColorPickerFrame:GetFrameStrata(),
+                     level = ColorPickerFrame:GetFrameLevel(),
+                     points = pts,
+                     pausedClickAway = false,
+                  }
+               end
+               ColorPickerFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+               ColorPickerFrame:SetFrameLevel(shellFrame:GetFrameLevel() + 20)
+               local right = shellFrame:GetRight()
+               local width = ColorPickerFrame:GetWidth()
+               local uiRight = UIParent and UIParent.GetRight and UIParent:GetRight()
+               ColorPickerFrame:ClearAllPoints()
+               if right and width and uiRight and right + 4 + width <= uiRight then
+                  ColorPickerFrame:SetPoint("TOPLEFT", shellFrame, "TOPRIGHT", 4, 0)
+               else
+                  ColorPickerFrame:SetPoint("TOPRIGHT", shellFrame, "TOPLEFT", -4, 0)
+               end
+            end
+            if ColorPickerFrame.UnregisterEvent
+               and (not ColorPickerFrame.IsEventRegistered or ColorPickerFrame:IsEventRegistered("GLOBAL_MOUSE_DOWN"))
+            then
+               ColorPickerFrame:UnregisterEvent("GLOBAL_MOUSE_DOWN")
+               if fallbackPickerState then
+                  fallbackPickerState.pausedClickAway = true
+               end
+            end
+            if not fallbackPickerHooked and ColorPickerFrame.HookScript then
+               fallbackPickerHooked = true
+               ColorPickerFrame:HookScript("OnHide", function()
+                  if not ColorPickerFrame:IsShown() then
+                     RestoreFallbackPicker()
+                  end
+               end)
+            end
          end
       end)
    end
@@ -1585,6 +1657,7 @@ local function CreateShellFrame()
    end)
 
    frame:SetScript("OnHide", function()
+      RestoreFallbackPicker()
       if contentGroup then
          contentGroup:ReleaseChildren()
       end

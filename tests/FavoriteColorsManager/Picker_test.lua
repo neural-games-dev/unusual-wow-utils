@@ -240,8 +240,12 @@ local function Setup()
 
    -- the manager UI, reduced to the embedded Favorites tab + docked floating window state
    Window = { dockedShown = false, embeddedShown = false }
-   function Window.OpenDocked()
+   function Window.OpenDocked(anchor, placeOnLeft)
       Window.dockedShown = true
+      Window.dockedPlaceOnLeft = placeOnLeft or false
+   end
+   function Window.SyncDockedPlacement(_, placeOnLeft)
+      Window.dockedPlaceOnLeft = placeOnLeft or false
    end
    function Window.CloseDocked()
       Window.dockedShown = false
@@ -433,6 +437,42 @@ function T.test_options_button_opens_options_and_pauses_click_away_until_closed(
    Window.onOptionsClick() -- the reused options frame is only hooked once
    OptionsDialog:CloseOptions()
    assert(Window.pauses == 0)
+end
+
+function T.test_module_picker_from_super_frame_docks_beside_shell_and_pauses_click_away()
+   Setup()
+   OptionsDialog:Open("UnusualWowUtils")
+   OptionsDialog:SelectGroup("UnusualWowUtils", "CooldownBarGlobal")
+
+   -- Opening a module's color picker while the super frame is open docks beside it & pauses click-away
+   UWU_TEST.openingModulePicker = true
+   OpenAceColorOption()
+   UWU_TEST.openingModulePicker = false
+   assert(Picker:GetFrameStrata() == "FULLSCREEN_DIALOG")
+   assert(Picker.points[1][1] == "TOPLEFT" and Picker.points[1][3] == "TOPRIGHT")
+   assert(Window.IsDockedShown() and Window.pauses == 1 and not Window.dockedPlaceOnLeft)
+
+   -- Closing the super frame while the picker is still open restores picker placement & resumes click-away
+   OptionsDialog:CloseOptions()
+   assert(Window.pauses == 0)
+   assert(Picker:GetFrameStrata() == "DIALOG")
+   assert(Picker.points[1][1] == "CENTER")
+   assert(Window.IsDockedShown())
+   Picker:Hide()
+   assert(not Window.IsDockedShown())
+
+   -- Opening a module's color picker near the right edge docks both picker & FCM on the left side
+   OptionsDialog:Open("UnusualWowUtils")
+   OptionsDialog.optionsFrame.GetRight = function() return 1500 end
+   UWU_TEST.openingModulePicker = true
+   OpenAceColorOption()
+   UWU_TEST.openingModulePicker = false
+   assert(Picker.points[1][1] == "TOPRIGHT" and Picker.points[1][3] == "TOPLEFT")
+   assert(Window.dockedPlaceOnLeft == true and Window.pauses == 1)
+
+   -- Closing the picker before closing the super frame balances pauseCount back to 0
+   Picker:Hide()
+   assert(Window.pauses == 0 and not Window.IsDockedShown())
 end
 
 function T.test_slash_commands_and_tab_order()

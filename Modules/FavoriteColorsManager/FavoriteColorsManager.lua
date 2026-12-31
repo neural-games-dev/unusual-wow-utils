@@ -283,37 +283,84 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       end
    end
 
+   local optionsPaused = false
+   local hookedOptionsFrames = {}
+
+   -- Docks the picker beside the super frame (at FULLSCREEN_DIALOG strata so it sits above it).
+   -- Returns (dockedBeside, placedOnLeft).
+   local function DockPickerBesideSuperFrame()
+      local widget = UWU.GetOptionsFrameWidget and UWU:GetOptionsFrameWidget()
+      local superFrame = widget and widget.frame
+      if not (superFrame and superFrame:IsShown() and ColorPickerFrame.SetFrameStrata) then
+         return false, false
+      end
+
+      SavePickerPlacement()
+      ColorPickerFrame:SetFrameStrata("FULLSCREEN_DIALOG")
+      ColorPickerFrame:SetFrameLevel(superFrame:GetFrameLevel() + 20)
+
+      local right = superFrame:GetRight()
+      local width = ColorPickerFrame:GetWidth()
+      local uiRight = UIParent and UIParent.GetRight and UIParent:GetRight()
+      ColorPickerFrame:ClearAllPoints()
+      if right and width and uiRight and right + DOCK_GAP + width <= uiRight then
+         ColorPickerFrame:SetPoint("TOPLEFT", superFrame, "TOPRIGHT", DOCK_GAP, 0)
+         return true, false
+      end
+
+      ColorPickerFrame:SetPoint("TOPRIGHT", superFrame, "TOPLEFT", -DOCK_GAP, 0)
+      return true, true
+   end
+
+   local function OnOptionsFrameHidden()
+      if optionsPaused and not UWU:IsOptionsOpen() then
+         optionsPaused = false
+         Window.ResumePickerClickAway()
+         if pickerOwner == "other" and ColorPickerFrame:IsShown() then
+            RestorePickerPlacement()
+            if Window.SyncDockedPlacement then
+               Window.SyncDockedPlacement(ColorPickerFrame, false)
+            end
+         end
+      end
+   end
+
+   local function PauseClickAwayForOptionsFrame()
+      local widget = UWU.GetOptionsFrameWidget and UWU:GetOptionsFrameWidget()
+      if widget and not optionsPaused then
+         optionsPaused = true
+         Window.PausePickerClickAway(true)
+
+         if not hookedOptionsFrames[widget.frame] then
+            hookedOptionsFrames[widget.frame] = true
+            widget.frame:HookScript("OnHide", OnOptionsFrameHidden)
+         end
+      end
+   end
+
    local function OnOtherPicker()
       DropOwnAction()
       RestorePickerClickAway()
       RestorePickerPlacement()
 
+      local placedLeft = false
+      local dockedBeside = false
+      if UWU.openingModulePicker then
+         dockedBeside, placedLeft = DockPickerBesideSuperFrame()
+      end
+
       if Window.IsDockedShown() or FCM.GetProfile().openWithPicker then
-         Window.OpenDocked(ColorPickerFrame)
+         Window.OpenDocked(ColorPickerFrame, placedLeft)
+      end
+
+      if dockedBeside then
+         PauseClickAwayForOptionsFrame()
       end
    end
 
-   -- the picker opens beside the super frame (at FULLSCREEN_DIALOG strata so it sits above it)
    local function OnOwnPicker()
       KeepOwnPickerOpen()
-
-      local widget = UWU.GetOptionsFrameWidget and UWU:GetOptionsFrameWidget()
-      local superFrame = widget and widget.frame
-      if superFrame and superFrame:IsShown() and ColorPickerFrame.SetFrameStrata then
-         SavePickerPlacement()
-         ColorPickerFrame:SetFrameStrata("FULLSCREEN_DIALOG")
-         ColorPickerFrame:SetFrameLevel(superFrame:GetFrameLevel() + 20)
-
-         local right = superFrame:GetRight()
-         local width = ColorPickerFrame:GetWidth()
-         local uiRight = UIParent and UIParent.GetRight and UIParent:GetRight()
-         ColorPickerFrame:ClearAllPoints()
-         if right and width and uiRight and right + DOCK_GAP + width <= uiRight then
-            ColorPickerFrame:SetPoint("TOPLEFT", superFrame, "TOPRIGHT", DOCK_GAP, 0)
-         else
-            ColorPickerFrame:SetPoint("TOPRIGHT", superFrame, "TOPLEFT", -DOCK_GAP, 0)
-         end
-      end
+      DockPickerBesideSuperFrame()
    end
 
    -- re-decided on every show & every Setup call, since another addon can call Setup while the picker is
@@ -354,6 +401,10 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
          end
       end
 
+      if optionsPaused then
+         optionsPaused = false
+         Window.ResumePickerClickAway()
+      end
       RestorePickerClickAway()
       RestorePickerPlacement()
       pickerOwner = nil
@@ -442,27 +493,13 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    -- The manager's cog always opens the options window (never toggles it closed). Clicking that window
    -- would make another addon's picker cancel & close (taking the docked manager along), so that's paused
    -- until the options window closes. Ace reuses its window frames, so each is hooked only once.
-   local optionsPaused = false
-   local hookedOptionsFrames = {}
-
-   local function OnOptionsFrameHidden()
-      if optionsPaused and not UWU:IsOptionsOpen() then
-         optionsPaused = false
-         Window.ResumePickerClickAway()
-      end
-   end
-
    Window.onOptionsClick = function()
       UWU:OpenSettings("FavoriteColorsManager")
-
-      local widget = UWU:GetOptionsFrameWidget()
-      if widget and not optionsPaused then
-         optionsPaused = true
-         Window.PausePickerClickAway()
-
-         if not hookedOptionsFrames[widget.frame] then
-            hookedOptionsFrames[widget.frame] = true
-            widget.frame:HookScript("OnHide", OnOptionsFrameHidden)
+      PauseClickAwayForOptionsFrame()
+      if ColorPickerFrame:IsShown() and pickerOwner == "other" then
+         local dockedBeside, placedLeft = DockPickerBesideSuperFrame()
+         if dockedBeside and Window.SyncDockedPlacement then
+            Window.SyncDockedPlacement(ColorPickerFrame, placedLeft)
          end
       end
    end

@@ -466,12 +466,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
    local pauseCount = 0
    local clickAwayPaused = false
 
-   function PausePickerClickAway()
+   function PausePickerClickAway(forOptionsFrame)
       pauseCount = pauseCount + 1
       if pauseCount == 1
-         and dockedFrame and dockedFrame:IsShown()
-         and dockedFrame:GetParent() == ColorPickerFrame
          and ColorPickerFrame:IsShown()
+         and (forOptionsFrame or (dockedFrame and dockedFrame:IsShown() and dockedFrame:GetParent() == ColorPickerFrame))
          and (not ColorPickerFrame.IsEventRegistered or ColorPickerFrame:IsEventRegistered("GLOBAL_MOUSE_DOWN"))
       then
          ColorPickerFrame:UnregisterEvent("GLOBAL_MOUSE_DOWN")
@@ -1202,7 +1201,21 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
 
    -- Docked, the floating window is a child of the picker (`anchor`): the picker counts clicks on it as
    -- clicks on itself (instead of cancelling & closing), and it shares the picker's strata.
-   function Window.OpenDocked(anchor)
+   function Window.SyncDockedPlacement(anchor, placeOnLeft)
+      if not (dockedFrame and dockedFrame:IsShown() and anchor) then
+         return
+      end
+      dockedFrame:SetFrameStrata(anchor:GetFrameStrata())
+      dockedFrame:Raise()
+      dockedFrame:ClearAllPoints()
+      if placeOnLeft then
+         dockedFrame:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -DOCK_GAP, 0)
+      else
+         dockedFrame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", DOCK_GAP, 0)
+      end
+   end
+
+   function Window.OpenDocked(anchor, placeOnLeft)
       if not dockedFrame then
          CreateDockedWindow()
       end
@@ -1214,7 +1227,11 @@ UWU:AddModuleChunk("FavoriteColorsManager", function()
       dockedFrame:SetParent(anchor)
       dockedFrame:SetFrameStrata(anchor:GetFrameStrata())
       dockedFrame:Raise()
-      dockedFrame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", DOCK_GAP, 0)
+      if placeOnLeft then
+         dockedFrame:SetPoint("TOPRIGHT", anchor, "TOPLEFT", -DOCK_GAP, 0)
+      else
+         dockedFrame:SetPoint("TOPLEFT", anchor, "TOPRIGHT", DOCK_GAP, 0)
+      end
       dockedFrame:SetSize(DEFAULT_WIDTH, DEFAULT_HEIGHT)
 
       -- a menu, popup or the super frame that's still open keeps this picker's click-away paused too
