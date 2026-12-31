@@ -308,7 +308,7 @@ UWU:AddModuleChunk("Compass", function()
       db.x = math.floor((frameX * frameScale - screenX * screenScale) / screenScale + 0.5)
       db.y = math.floor((frameY * frameScale - screenY * screenScale) / screenScale + 0.5)
       ApplyPosition() -- back to a single CENTER anchor
-      LibStub("AceConfigRegistry-3.0"):NotifyChange(addonName) -- refresh the Positioning tab if it's open
+      UWU:NotifyOptionsChange() -- refresh the Positioning tab if it's open
    end
 
    frame:SetMovable(true) -- before SetUserPlaced, which errors on a frame that isn't movable
@@ -649,7 +649,7 @@ UWU:AddModuleChunk("Compass", function()
    local function SetShown(shown)
       db.hidden = not shown
       UpdateVisibility()
-      LibStub("AceConfigRegistry-3.0"):NotifyChange(addonName) -- refresh the Show checkbox if it's open
+      UWU:NotifyOptionsChange() -- refresh the Show checkbox if it's open
    end
 
    -- the keybind in Bindings.xml
@@ -678,7 +678,6 @@ UWU:AddModuleChunk("Compass", function()
    --## ==========================================================================
    --## SETTINGS WINDOW (/compass, the /uwu cog & Options > AddOns)
    --## ==========================================================================
-   local APP_NAME = "Compass"
 
    --## Positioning tab ---------------------------------------------------------
    local POSITION_NUDGE = 1 -- how far the -/+ buttons move the compass
@@ -887,7 +886,7 @@ UWU:AddModuleChunk("Compass", function()
                   name = "Hide Degrees",
                   desc = "Hide the heading in degrees. The frame gets shorter to fit.",
                   type = "toggle",
-                  width = "half",
+                  width = 0.7,
                   hidden = function()
                      return db.style ~= "bars"
                   end,
@@ -968,7 +967,7 @@ UWU:AddModuleChunk("Compass", function()
                   func = function()
                      db.color = CopyTable(DEFAULT_COLOR)
                      ApplyColor()
-                     LibStub("AceConfigRegistry-3.0"):NotifyChange(APP_NAME)
+                     UWU:NotifyOptionsChange()
                   end,
                },
             },
@@ -995,16 +994,14 @@ UWU:AddModuleChunk("Compass", function()
       ApplyStyle() -- colors it too
       UpdateVisibility()
       ApplyMinimapRotation()
-      LibStub("AceConfigRegistry-3.0"):NotifyChange(APP_NAME)
+      UWU:NotifyOptionsChange()
    end
 
    database.RegisterCallback(frame, "OnProfileChanged", OnProfileChanged)
    database.RegisterCallback(frame, "OnProfileCopied", OnProfileChanged)
    database.RegisterCallback(frame, "OnProfileReset", OnProfileChanged)
 
-   LibStub("AceConfig-3.0"):RegisterOptionsTable(APP_NAME, options)
-   local aceConfigDialog = LibStub("AceConfigDialog-3.0")
-   aceConfigDialog:SetDefaultSize(APP_NAME, 440, 420) -- a little taller for the tabs
+   UWU:RegisterModuleOptions("Compass", options)
 
    local PREFIX = "|cFF00FF00Compass:|r "
 
@@ -1013,11 +1010,7 @@ UWU:AddModuleChunk("Compass", function()
       local command = string.lower(strtrim(msg or ""))
 
       if command == "" then
-         if aceConfigDialog.OpenFrames[APP_NAME] then
-            aceConfigDialog:Close(APP_NAME)
-         else
-            aceConfigDialog:Open(APP_NAME)
-         end
+         UWU:ToggleSettings("Compass")
       elseif command == "toggle" then
          Compass_Toggle()
       elseif command == "show" then

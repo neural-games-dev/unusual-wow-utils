@@ -23,30 +23,73 @@ end
 local Store, FCM, Window, Picker
 
 local function Setup()
-   local UWU = {
-      modules = { FavoriteColorsManager = {} },
-      AddModuleChunk = function(_, _, chunk)
-         chunk()
-      end,
-   }
-
    -- the options window: Open shows it (reusing its frame), its frame hides when it closes
-   OptionsDialog = { OpenFrames = {}, opened = 0 }
+   OptionsDialog = { OpenFrames = {}, opened = 0, selectCount = 0 }
    function OptionsDialog.SetDefaultSize() end
-   function OptionsDialog:SelectGroup(appName, group)
+   function OptionsDialog:SelectGroup(_, group, subGroup)
+      self.selectCount = self.selectCount + 1
       self.selected = group
+      self.subSelected = subGroup
    end
    function OptionsDialog:Open(appName)
       self.opened = self.opened + 1
-      self.optionsFrame = self.optionsFrame or FakeScripts({})
+      if not self.optionsFrame then
+         self.optionsFrame = FakeScripts({
+            shown = true,
+            IsShown = function(s) return s.shown end,
+            GetFrameLevel = function() return 100 end,
+            GetRight = function() return 900 end,
+         })
+      end
+      self.optionsFrame.shown = true
       self.OpenFrames[appName] = { frame = self.optionsFrame }
+   end
+   function OptionsDialog:Close(appName)
+      self.OpenFrames[appName] = nil
+      self.optionsFrame.shown = false
+      self.optionsFrame:Fire("OnHide")
    end
    function OptionsDialog:CloseOptions()
       for appName in pairs(self.OpenFrames) do
          self.OpenFrames[appName] = nil
       end
+      self.optionsFrame.shown = false
       self.optionsFrame:Fire("OnHide")
    end
+
+   local UWU = {
+      modules = { FavoriteColorsManager = {} },
+      AddModuleChunk = function(_, _, chunk)
+         chunk()
+      end,
+      RegisterModuleOptions = function(_, _, moduleOptions)
+         OptionsDialog.options = moduleOptions
+      end,
+      NotifyOptionsChange = function() end,
+      GetOptionsFrameWidget = function()
+         return OptionsDialog.OpenFrames.UnusualWowUtils
+      end,
+      IsOptionsOpen = function()
+         return OptionsDialog.OpenFrames.UnusualWowUtils ~= nil
+      end,
+      OpenSettings = function(_, moduleKey, ...)
+         local isOpen = OptionsDialog.OpenFrames.UnusualWowUtils ~= nil
+         OptionsDialog:SelectGroup("UnusualWowUtils", moduleKey, ...)
+         if not isOpen then
+            OptionsDialog:Open("UnusualWowUtils")
+         end
+      end,
+      ToggleSettings = function(self, moduleKey, subKey)
+         if OptionsDialog.OpenFrames.UnusualWowUtils
+            and OptionsDialog.selected == moduleKey
+            and OptionsDialog.subSelected == subKey
+         then
+            OptionsDialog:Close("UnusualWowUtils")
+         else
+            self:OpenSettings(moduleKey, subKey)
+         end
+      end,
+   }
 
    -- AceDB: switching swaps the profile table, a reset wipes the current one in place; then it fires the event
    local profile = { openWithPicker = true }
@@ -105,12 +148,44 @@ local function Setup()
    end
    -- like the real one, it listens for clicks outside itself only while shown (its own OnShow/OnHide run
    -- before hooked scripts)
+   UIParent = { GetRight = function() return 1600 end }
    Picker.events = {}
+   Picker.strata = "DIALOG"
+   Picker.level = 10
+   Picker.points = { { "CENTER", UIParent, "CENTER", 0, 0 } }
    function Picker:RegisterEvent(event)
       self.events[event] = true
    end
    function Picker:UnregisterEvent(event)
       self.events[event] = nil
+   end
+   function Picker:GetFrameStrata()
+      return self.strata
+   end
+   function Picker:SetFrameStrata(strata)
+      self.strata = strata
+   end
+   function Picker:GetFrameLevel()
+      return self.level
+   end
+   function Picker:SetFrameLevel(level)
+      self.level = level
+   end
+   function Picker:GetNumPoints()
+      return #self.points
+   end
+   function Picker:GetPoint(i)
+      local pt = self.points[i]
+      return pt[1], pt[2], pt[3], pt[4], pt[5]
+   end
+   function Picker:ClearAllPoints()
+      self.points = {}
+   end
+   function Picker:SetPoint(...)
+      table.insert(self.points, { ... })
+   end
+   function Picker:GetWidth()
+      return 360
    end
    function Picker:Show()
       if not self.shown then
@@ -163,30 +238,35 @@ local function Setup()
    UWU_TEST = UWU
    assert(loadfile("Modules/FavoriteColorsManager/Store.lua"))("UnusualWowUtils", UWU)
 
-   -- the manager window, reduced to the state FavoriteColorsManager.lua drives
-   Window = { shown = false }
-   function Window.Open(mode)
-      Window.shown, Window.mode = true, mode
+   -- the manager UI, reduced to the embedded Favorites tab + docked floating window state
+   Window = { dockedShown = false, embeddedShown = false }
+   function Window.OpenDocked(anchor, placeOnLeft)
+      Window.dockedShown = true
+      Window.dockedPlaceOnLeft = placeOnLeft or false
    end
-   function Window.Close()
-      Window.shown, Window.mode = false, nil
+   function Window.SyncDockedPlacement(_, placeOnLeft)
+      Window.dockedPlaceOnLeft = placeOnLeft or false
+   end
+   function Window.CloseDocked()
+      Window.dockedShown = false
+   end
+   function Window.IsDockedShown()
+      return Window.dockedShown
+   end
+   function Window.IsEmbeddedShown()
+      return Window.embeddedShown
    end
    function Window.IsShown()
-      return Window.shown
+      return Window.dockedShown or Window.embeddedShown
    end
    function Window.GetMode()
-      return Window.mode
-   end
-   function Window.SetMode(mode)
-      Window.mode = mode
-   end
-   function Window.Undock()
-      Window.undocked = true
-      if Window.shown then
-         Window.mode = "standalone"
+      if Window.dockedShown then
+         return "docked"
+      elseif Window.embeddedShown then
+         return "standalone"
       end
+      return nil
    end
-   function Window.GetFrame() end
    function Window.Refresh() end
    Window.pauses = 0
    function Window.PausePickerClickAway()
@@ -208,6 +288,12 @@ local function Setup()
    Store, FCM = UWU.FCM.Store, UWU.FCM
 end
 
+local function OpenEmbeddedManager()
+   OptionsDialog:Open("UnusualWowUtils")
+   OptionsDialog:SelectGroup("UnusualWowUtils", "FavoriteColorsManager", "favorites")
+   Window.embeddedShown = true
+end
+
 local function Favorites()
    return FCM.GetProfile().favorites
 end
@@ -222,7 +308,7 @@ local T = {}
 
 function T.test_okay_adds_the_picked_color()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    Window.onPrimaryClick()
    Picker:PickColor(0, 0, 0)
    Picker.Footer.OkayButton:Click()
@@ -231,7 +317,7 @@ end
 
 function T.test_cancel_adds_nothing()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    Window.onPrimaryClick()
    Picker:PickColor(0, 0, 0)
    Picker:ClickCancel()
@@ -240,17 +326,17 @@ end
 
 function T.test_ace_style_hide_then_setup_drops_a_pending_add()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    Window.onPrimaryClick()
    Picker:PickColor(0, 0, 0)
    OpenAceColorOption()
    assert(#Favorites() == 1, "the unfinished Add was saved")
-   assert(Window.GetMode() == "docked")
+   assert(Window.IsDockedShown() and Window.GetMode() == "docked")
 end
 
 function T.test_ace_style_hide_then_setup_undoes_a_pending_recolor()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    local mage = Favorites()[1]
    local original = mage.hex
    Window.onSwatchClick(mage)
@@ -262,7 +348,7 @@ end
 
 function T.test_hiding_the_ui_keeps_the_own_picker_action()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    Window.onPrimaryClick()
    Picker:PickColor(0, 0, 0)
    Picker:Fire("OnHide") -- Alt+Z: UIParent hides, the picker is still "shown"
@@ -275,26 +361,32 @@ end
 function T.test_hiding_the_ui_keeps_a_docked_manager_open()
    Setup()
    OpenAceColorOption()
-   assert(Window.IsShown() and Window.GetMode() == "docked")
+   assert(Window.IsDockedShown() and Window.GetMode() == "docked")
    Picker:Fire("OnHide")
    Picker:Fire("OnShow")
-   assert(Window.IsShown() and Window.GetMode() == "docked")
+   assert(Window.IsDockedShown() and Window.GetMode() == "docked")
+   Picker:Hide()
+   assert(not Window.IsDockedShown(), "closing the other picker should close the docked window")
 end
 
-function T.test_own_picker_stays_open_on_outside_clicks()
+function T.test_own_picker_stays_open_on_outside_clicks_and_docks_beside_super_frame()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    Window.onPrimaryClick()
+   assert(Picker:GetFrameStrata() == "FULLSCREEN_DIALOG")
+   assert(Picker.points[1][1] == "TOPLEFT" and Picker.points[1][3] == "TOPRIGHT")
    Picker:PickColor(0, 0, 0)
    Picker:ClickOutside() -- e.g. on the manager, or the world
    assert(Picker:IsShown(), "an outside click closed the manager's own picker")
    Picker.Footer.OkayButton:Click()
    assert(#Favorites() == 2)
+   assert(Picker:GetFrameStrata() == "DIALOG")
+   assert(Picker.points[1][1] == "CENTER")
 end
 
 function T.test_other_picker_still_closes_on_outside_clicks()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    Window.onPrimaryClick()
    Picker.Footer.OkayButton:Click()
    OpenAceColorOption() -- after the manager's own picker was used
@@ -304,21 +396,42 @@ end
 
 function T.test_another_addon_taking_the_own_picker_restores_outside_clicks()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    Window.onPrimaryClick()
    -- another addon re-sets up the picker while it's shown (no hide, no new OnShow)
    Picker:SetupColorPickerAndShow({ r = 1, g = 0, b = 0, swatchFunc = function() end, cancelFunc = function() end })
+   assert(Picker:GetFrameStrata() == "DIALOG")
    Picker:ClickOutside()
    assert(not Picker:IsShown())
 end
 
 function T.test_options_button_opens_options_and_pauses_click_away_until_closed()
    Setup()
-   OpenAceColorOption() -- docked
+   local sentinel = { r = 1, g = 0, b = 0 }
+   local orig = { sentinel.r, sentinel.g, sentinel.b }
+   Picker:SetupColorPickerAndShow({
+      r = sentinel.r,
+      g = sentinel.g,
+      b = sentinel.b,
+      swatchFunc = function()
+         sentinel.r, sentinel.g, sentinel.b = Picker:GetColorRGB()
+      end,
+      cancelFunc = function()
+         sentinel.r, sentinel.g, sentinel.b = orig[1], orig[2], orig[3]
+      end,
+   })
    Window.onOptionsClick()
    Window.onOptionsClick() -- a second click while it's open pauses only once
-   assert(OptionsDialog.opened == 2 and Window.pauses == 1)
+   assert(OptionsDialog.opened == 1 and OptionsDialog.selectCount == 2 and Window.pauses == 1)
+   assert(OptionsDialog.selected == "FavoriteColorsManager")
    assert(Picker:IsShown() and Window.IsShown())
+
+   -- Changing color and clicking Cancel after the cog click still reaches the source setting
+   Picker:PickColor(0, 0.5, 1)
+   assert(sentinel.r == 0 and sentinel.g == 0.5 and sentinel.b == 1)
+   Picker:ClickCancel()
+   assert(sentinel.r == 1 and sentinel.g == 0 and sentinel.b == 0)
+
    OptionsDialog:CloseOptions()
    assert(Window.pauses == 0)
    Window.onOptionsClick() -- the reused options frame is only hooked once
@@ -326,21 +439,77 @@ function T.test_options_button_opens_options_and_pauses_click_away_until_closed(
    assert(Window.pauses == 0)
 end
 
-function T.test_help_command_opens_the_help_tab()
+function T.test_module_picker_from_super_frame_docks_beside_shell_and_pauses_click_away()
    Setup()
+   OptionsDialog:Open("UnusualWowUtils")
+   OptionsDialog:SelectGroup("UnusualWowUtils", "CooldownBarGlobal")
+
+   -- Opening a module's color picker while the super frame is open docks beside it & pauses click-away
+   UWU_TEST.openingModulePicker = true
+   OpenAceColorOption()
+   UWU_TEST.openingModulePicker = false
+   assert(Picker:GetFrameStrata() == "FULLSCREEN_DIALOG")
+   assert(Picker.points[1][1] == "TOPLEFT" and Picker.points[1][3] == "TOPRIGHT")
+   assert(Window.IsDockedShown() and Window.pauses == 1 and not Window.dockedPlaceOnLeft)
+
+   -- Closing the super frame while the picker is still open restores picker placement & resumes click-away
+   OptionsDialog:CloseOptions()
+   assert(Window.pauses == 0)
+   assert(Picker:GetFrameStrata() == "DIALOG")
+   assert(Picker.points[1][1] == "CENTER")
+   assert(Window.IsDockedShown())
+   Picker:Hide()
+   assert(not Window.IsDockedShown())
+
+   -- Opening a module's color picker near the right edge docks both picker & FCM on the left side
+   OptionsDialog:Open("UnusualWowUtils")
+   OptionsDialog.optionsFrame.GetRight = function() return 1500 end
+   UWU_TEST.openingModulePicker = true
+   OpenAceColorOption()
+   UWU_TEST.openingModulePicker = false
+   assert(Picker.points[1][1] == "TOPRIGHT" and Picker.points[1][3] == "TOPLEFT")
+   assert(Window.dockedPlaceOnLeft == true and Window.pauses == 1)
+
+   -- Closing the picker before closing the super frame balances pauseCount back to 0
+   Picker:Hide()
+   assert(Window.pauses == 0 and not Window.IsDockedShown())
+end
+
+function T.test_slash_commands_and_tab_order()
+   Setup()
+   local tabs = OptionsDialog.options.args
+   assert(tabs.general.order == 1 and tabs.favorites.order == 2 and tabs.help.order == 3 and tabs.profile.order == -2)
+   assert(tabs.favorites.args.manager.dialogControl == "UWU-FCMManager")
+
    SlashCmdList = {}
    strtrim = function(text)
       return (text:gsub("^%s+", ""):gsub("%s+$", ""))
    end
+   local printed = {}
    local realPrint = print
-   print = function() end -- the startup line
+   print = function(msg) table.insert(printed, msg) end
    UWU_TEST.modules.FavoriteColorsManager.OnAvailable()
-   print = realPrint
+
+   -- /fcm opens FavoriteColorsManager -> favorites, and toggles closed on repeat
+   SlashCmdList.UWUFAVORITECOLORSMANAGER("")
+   assert(OptionsDialog.OpenFrames.UnusualWowUtils ~= nil)
+   assert(OptionsDialog.selected == "FavoriteColorsManager" and OptionsDialog.subSelected == "favorites")
+   SlashCmdList.UWUFAVORITECOLORSMANAGER("")
+   assert(OptionsDialog.OpenFrames.UnusualWowUtils == nil)
+
+   -- /fcm options is removed and prints the usage hint
+   SlashCmdList.UWUFAVORITECOLORSMANAGER("options")
+   assert(OptionsDialog.OpenFrames.UnusualWowUtils == nil)
+   assert(printed[#printed]:find("Use /fcm to open the manager, or /fcm help.", 1, true))
+
+   -- /fcm help always opens on Help, never toggles closed
    SlashCmdList.UWUFAVORITECOLORSMANAGER(" HELP ")
-   assert(OptionsDialog.options.args.help.type == "group")
-   assert(OptionsDialog.opened == 1 and OptionsDialog.selected == "help")
-   SlashCmdList.UWUFAVORITECOLORSMANAGER("help") -- opens it again, never toggles it closed
-   assert(OptionsDialog.opened == 2 and OptionsDialog.selected == "help")
+   assert(OptionsDialog.OpenFrames.UnusualWowUtils ~= nil)
+   assert(OptionsDialog.selected == "FavoriteColorsManager" and OptionsDialog.subSelected == "help")
+   SlashCmdList.UWUFAVORITECOLORSMANAGER("help")
+   assert(OptionsDialog.OpenFrames.UnusualWowUtils ~= nil)
+   assert(OptionsDialog.selected == "FavoriteColorsManager" and OptionsDialog.subSelected == "help")
+   print = realPrint
 end
 
 function T.test_profile_name_for_the_title()
@@ -350,7 +519,7 @@ end
 
 function T.test_recoloring_another_favorite_undoes_the_unfinished_recolor()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    local mage = Favorites()[1]
    local original = mage.hex
    local other = Store.AddFavorite(FCM.GetProfile(), "112233", "Other")
@@ -365,7 +534,7 @@ end
 
 function T.test_recoloring_the_same_favorite_again_keeps_its_real_original()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    local mage = Favorites()[1]
    local original = mage.hex
    Window.onSwatchClick(mage)
@@ -378,7 +547,7 @@ end
 
 function T.test_profile_switch_undoes_the_recolor_in_its_own_profile()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    local profileA = FCM.GetProfile()
    local mageA = profileA.favorites[1]
    local original = mageA.hex
@@ -396,7 +565,7 @@ end
 
 function T.test_profile_reset_drops_the_recolor_without_writing_it_back()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    local mage = Favorites()[1]
    local classColor = mage.hex
    Store.UpdateFavorite(FCM.GetProfile(), mage.id, { hex = "ABCDEF" })
@@ -413,19 +582,20 @@ end
 
 function T.test_profile_changes_close_the_managers_popups()
    Setup()
-   FCM.ToggleManager()
+   OpenEmbeddedManager()
    Database:SwitchTo({})
    assert(Window.popupsClosed == 1, "a delete or folder popup stayed open across a profile switch")
    Database:Reset()
    assert(Window.popupsClosed == 2)
 end
 
-function T.test_picker_closing_undocks_a_manager_the_player_opened()
+function T.test_picker_closing_closes_docked_window_while_embedded_stays_open()
    Setup()
-   FCM.ToggleManager() -- opened by the player
-   OpenAceColorOption() -- docks it
+   OpenEmbeddedManager()
+   OpenAceColorOption() -- opens the separate docked window beside the picker
+   assert(Window.IsDockedShown() and Window.IsEmbeddedShown())
    Picker:ClickCancel()
-   assert(Window.IsShown() and Window.undocked and Window.GetMode() == "standalone")
+   assert(not Window.IsDockedShown() and Window.IsEmbeddedShown() and Window.GetMode() == "standalone")
 end
 
 local failed, names = 0, {}

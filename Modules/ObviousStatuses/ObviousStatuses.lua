@@ -894,7 +894,7 @@ UWU:AddModuleChunk("ObviousStatuses", function()
          db[xKey] = math.floor((frameX * frameScale - screenX * screenScale) / screenScale + 0.5)
          db[yKey] = math.floor((frameY * frameScale - screenY * screenScale) / screenScale + 0.5)
          placement.Apply() -- back to a single CENTER anchor
-         LibStub("AceConfigRegistry-3.0"):NotifyChange(addonName) -- refresh the offsets in the settings if open
+         UWU:NotifyOptionsChange() -- refresh the offsets in the settings if open
       end
 
       -- `region` takes the mouse & moves the frame. Its tooltip is `title`, plus the lines `AddLines` adds.
@@ -1214,7 +1214,6 @@ UWU:AddModuleChunk("ObviousStatuses", function()
    --## ==========================================================================
    --## SETTINGS WINDOW (/os, the /uwu cog & Options > AddOns)
    --## ==========================================================================
-   local APP_NAME = "ObviousStatuses"
 
    --## Positioning tab ---------------------------------------------------------
    local POSITION_NUDGE = 1 -- how far the -/+ buttons move a frame
@@ -2039,16 +2038,14 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       rangePlacement.Apply()
       ApplyRangeCross()
       UpdateRangeShown()
-      LibStub("AceConfigRegistry-3.0"):NotifyChange(APP_NAME)
+      UWU:NotifyOptionsChange()
    end
 
    database.RegisterCallback(frame, "OnProfileChanged", OnProfileChanged)
    database.RegisterCallback(frame, "OnProfileCopied", OnProfileChanged)
    database.RegisterCallback(frame, "OnProfileReset", OnProfileChanged)
 
-   LibStub("AceConfig-3.0"):RegisterOptionsTable(APP_NAME, options)
-   local aceConfigDialog = LibStub("AceConfigDialog-3.0")
-   aceConfigDialog:SetDefaultSize(APP_NAME, 440, 650) -- tall enough for the Range & Positioning tabs to fit without scrolling
+   UWU:RegisterModuleOptions("ObviousStatuses", options)
 
    local PREFIX = "|cFF00FF00Obvious Statuses:|r "
 
@@ -2073,11 +2070,7 @@ UWU:AddModuleChunk("ObviousStatuses", function()
       local command = string.lower(strtrim(msg or ""))
 
       if command == "" then
-         if aceConfigDialog.OpenFrames[APP_NAME] then
-            aceConfigDialog:Close(APP_NAME)
-         else
-            aceConfigDialog:Open(APP_NAME)
-         end
+         UWU:ToggleSettings("ObviousStatuses")
       elseif command == "debug" then
          PrintDebug()
       else

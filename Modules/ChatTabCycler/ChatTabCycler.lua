@@ -67,4 +67,28 @@ UWU:AddModuleChunk("ChatTabCycler", function()
    function ChatTabCycler_GoToTab(index)
       selectDockedTab(index)
    end
+
+   UWU:RegisterModuleOptions("ChatTabCycler", {
+      type = "group",
+      name = "UwU: Chat Tab Cycler",
+      args = {
+         intro = {
+            order = 1,
+            name = "Cycle through your docked chat tabs forward and backward, or jump directly to tabs 1–10 "
+               .. "(numbered left to right in the chat dock; floating windows aren't counted).\n ",
+            type = "description",
+            fontSize = "medium",
+            width = "full",
+         },
+         keybinds = {
+            order = 2,
+            name = "Key Bindings",
+            desc = "Set the Next, Prev, and Go To Tab 1–10 keybinds.",
+            type = "execute",
+            func = function()
+               UWU.modules.ChatTabCycler.openConfig()
+            end,
+         },
+      },
+   })
 end)
